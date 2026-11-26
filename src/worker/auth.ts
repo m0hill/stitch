@@ -1,5 +1,10 @@
 import { DurableObject } from "cloudflare:workers"
 import type { Credential, CredentialInfo, CredentialStore } from "@earendil-works/pi-ai"
+import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth"
+
+// pi-ai finds its OAuth code (token refresh) through import.meta.url, which a bundled Worker lacks;
+// registering the flows statically, as pi's standalone Bun build does, sidesteps that.
+registerBunOAuthFlows()
 
 type Credentials = Record<string, Credential>
 
@@ -55,6 +60,7 @@ export class AuthDO extends DurableObject<Env> {
     return await this.#serialize(async () => {
       const credentials = await this.#load()
       const next = await fn(credentials[providerId])
+
       if (next === undefined) return credentials[providerId]
       await this.ctx.storage.put(KEY, { ...credentials, [providerId]: next })
 

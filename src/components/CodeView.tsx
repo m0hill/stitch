@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react"
 import { listFiles, readFile } from "../lib/project"
 
 const iconFor = (path: string) =>
-  path.endsWith(".css") ? Palette : path.endsWith(".js") || path.endsWith(".html") ? FileCode2 : FileText
+  path.endsWith(".css") ? Palette : /\.(tsx?|jsx?|html)$/.test(path) ? FileCode2 : FileText
 
 export function CodeView({ id, version }: { id: string; version: string }) {
   const [files, setFiles] = useState<string[]>([])
@@ -16,7 +16,7 @@ export function CodeView({ id, version }: { id: string; version: string }) {
       if (!current) return
       setFiles(list)
       setSelected((path) =>
-        path !== undefined && list.includes(path) ? path : list.includes("index.html") ? "index.html" : list[0],
+        path !== undefined && list.includes(path) ? path : list.includes("src/App.tsx") ? "src/App.tsx" : list[0],
       )
     })
 
@@ -51,6 +51,7 @@ export function CodeView({ id, version }: { id: string; version: string }) {
         {files.map((file) => {
           const Icon = iconFor(file)
           const active = file === selected
+
           return (
             <li key={file}>
               <button

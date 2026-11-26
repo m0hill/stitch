@@ -9,15 +9,16 @@ import { iconButtonClass } from "../components/ui"
 import { useProject } from "../lib/project"
 import { paths } from "../protocol"
 import { loadRecents, touchRecent } from "../lib/recents"
+import { compile, obj, opt, str } from "@earendil-works/pi-schema"
 import { voiceStyle } from "../lib/voice"
 
-type Search = { q?: string }
+const searches = compile(obj({ q: opt(str()) }, { open: true }))
 
 export const Route = createFileRoute("/project/$id")({
   // Live state comes over a WebSocket, so there is nothing to render on the server.
   ssr: false,
-  validateSearch: (search: Record<string, unknown>): Search =>
-    typeof search.q === "string" ? { q: search.q } : {},
+  // The first prompt rides in the URL (?q=) from the home page.
+  validateSearch: (search): { q?: string } => (searches.check(search) && search.q !== undefined ? { q: search.q } : {}),
   component: Builder,
 })
 
@@ -177,24 +178,15 @@ function Builder() {
           <div className="min-h-0 flex-1 px-3 pb-3 sm:px-4 sm:pb-4">
             {pane === "code" ? (
               <CodeView id={id} version={state.files.version} />
-            ) : state.files.count > 0 ? (
-              <Preview id={id} version={state.files.version} device={device} reloadKey={reloadKey} />
             ) : (
-              <div className="grid size-full place-items-center border border-dashed border-line text-center">
-                <div className="max-w-xs px-6">
-                  {state.chat.busy ? (
-                    <>
-                      <div className="mx-auto mb-5 h-1.5 w-28 overflow-hidden rounded-full bg-raised">
-                        <div className="loading-bar h-full w-1/3 rounded-full bg-ink" />
-                      </div>
-                      <p className="voice text-2xl leading-tight">Building your app</p>
-                      <p className="mt-2 text-[15px] text-muted">It shows up here as soon as the first page is ready.</p>
-                    </>
-                  ) : (
-                    <p className="text-xl text-muted">Your app will appear here.</p>
-                  )}
-                </div>
-              </div>
+              <Preview
+                id={id}
+                version={state.files.version}
+                device={device}
+                reloadKey={reloadKey}
+                busy={state.chat.busy}
+                onFix={(error) => prompt(`The app shows this error. Please fix it.\n\n${error}`)}
+              />
             )}
           </div>
         </main>

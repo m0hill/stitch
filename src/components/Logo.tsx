@@ -22,7 +22,7 @@ export function Wordmark() {
             key={index}
             aria-hidden="true"
             className="text-ink-text"
-            style={{ fontWeight: weight, "--rond": rond, ...inkStyle(ink), transitionDelay: `${index * 40}ms` } as React.CSSProperties}
+            style={{ fontWeight: weight, "--rond": rond, ...inkStyle(ink), transitionDelay: `${index * 40}ms` }}
           >
             {letter}
           </span>

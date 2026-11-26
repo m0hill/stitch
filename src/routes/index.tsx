@@ -1,12 +1,12 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
 import { X } from "lucide-react"
-import { useEffect, useState, type CSSProperties } from "react"
+import { useState, useSyncExternalStore } from "react"
 import { Composer } from "../components/Composer"
 import { Wordmark } from "../components/Logo"
 import { ThemeToggle } from "../components/Theme"
 import { iconButtonClass } from "../components/ui"
 import { newProjectId, paths } from "../protocol"
-import { loadRecents, removeRecent, timeAgo, type Recent } from "../lib/recents"
+import { removeRecent, timeAgo, useRecents } from "../lib/recents"
 import { inkStyle, voiceStyle } from "../lib/voice"
 
 export const Route = createFileRoute("/")({ component: Home })
@@ -22,6 +22,17 @@ const IDEAS = [
 const greeting = (hour: number) =>
   hour < 5 ? "Still up?" : hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening."
 
+// The greeting depends on the reader's clock, so the server's render says plain "Hello.".
+const useGreeting = () =>
+  useSyncExternalStore(
+    () => () => {},
+    () => greeting(new Date().getHours()),
+    () => "Hello.",
+  )
+
+// Each word of the heading inflates a beat after the one before it.
+const beat = (word: number) => 260 + word * 110
+
 const QUESTION: readonly (readonly [string, number, number, string?])[] = [
   ["What", 820, 100],
   ["shall", 220, 0],
@@ -35,7 +46,7 @@ function Word({ children, weight, rond, delay, className = "" }: { children: str
     <>
       <span
         className={`inflate ${className}`}
-        style={{ "--to-weight": weight, "--to-rond": rond, animationDelay: `${delay}ms` } as CSSProperties}
+        style={{ "--to-weight": weight, "--to-rond": rond, animationDelay: `${delay}ms` }}
       >
         {children}
       </span>{" "}
@@ -47,23 +58,14 @@ const number = (index: number) => String(index + 1).padStart(2, "0")
 
 function Home() {
   const navigate = useNavigate()
-  const [recents, setRecents] = useState<Recent[]>([])
+  const recents = useRecents()
   const [draft, setDraft] = useState("")
-  // The greeting depends on the reader's clock, so it waits for the browser.
-  const [hello, setHello] = useState("Hello.")
-
-  useEffect(() => {
-    setRecents(loadRecents())
-    setHello(greeting(new Date().getHours()))
-  }, [])
+  const hello = useGreeting().split(" ")
 
   const start = (prompt: string) => {
     const id = newProjectId()
     void navigate({ to: "/project/$id", params: { id }, search: { q: prompt } })
   }
-
-  let delay = 150
-  const beat = () => (delay += 110)
 
   return (
     <div className="min-h-dvh">
@@ -84,15 +86,15 @@ function Home() {
         <section className="pt-[7vh] sm:pt-[11vh]">
           <h1 className="mb-10 flex flex-col gap-1 sm:mb-14">
             <span className="text-2xl text-muted sm:text-3xl">
-              {hello.split(" ").map((word) => (
-                <Word key={word} weight={250} rond={0} delay={beat()}>
+              {hello.map((word, index) => (
+                <Word key={word} weight={250} rond={0} delay={beat(index)}>
                   {word}
                 </Word>
               ))}
             </span>
             <span className="text-5xl leading-[1.02] tracking-tight sm:text-7xl">
-              {QUESTION.map(([word, weight, rond, extra]) => (
-                <Word key={word} weight={weight} rond={rond} delay={beat()} className={extra}>
+              {QUESTION.map(([word, weight, rond, extra], index) => (
+                <Word key={word} weight={weight} rond={rond} delay={beat(hello.length + index)} className={extra}>
                   {word}
                 </Word>
               ))}
@@ -156,10 +158,7 @@ function Home() {
                   <button
                     type="button"
                     aria-label={`Remove ${recent.title} from this list`}
-                    onClick={() => {
-                      removeRecent(recent.id)
-                      setRecents(loadRecents())
-                    }}
+                    onClick={() => removeRecent(recent.id)}
                     className={`${iconButtonClass("plain", "sm")} absolute top-0 right-0 text-subtle can-hover:opacity-0 can-hover:group-hover:opacity-100 focus-visible:opacity-100`}
                   >
                     <X className="size-4" />

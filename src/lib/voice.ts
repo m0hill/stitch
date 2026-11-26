@@ -11,12 +11,13 @@ export type Ink = (typeof INKS)[number]
 
 const hash = (text: string) => {
   let value = 2166136261
+
   for (const char of text) value = Math.imul(value ^ (char.codePointAt(0) ?? 0), 16777619)
 
   return value >>> 0
 }
 
-export const inkStyle = (ink: Ink) => ({ "--ink": `var(--color-riso-${ink})` }) as CSSProperties
+export const inkStyle = (ink: Ink): CSSProperties => ({ "--ink": `var(--color-riso-${ink})` })
 
 /** Inline custom properties read by the `voice`, `voice-text` and `ink` utilities. */
 export const voiceStyle = (key: string): CSSProperties => {
@@ -26,5 +27,5 @@ export const voiceStyle = (key: string): CSSProperties => {
     "--voice-rond": (value % 11) * 10,
     "--voice-weight": 560 + (Math.floor(value / 11) % 18) * 20,
     ...inkStyle(INKS[Math.floor(value / (11 * 18)) % INKS.length] ?? "orange"),
-  } as CSSProperties
+  }
 }

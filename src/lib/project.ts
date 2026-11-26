@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { paths, type ChatState, type ClientMessage, type FilesState, type ServerMessage } from "../protocol"
+import { arr, compile, str } from "@earendil-works/pi-schema"
+import { parseServerMessage, paths, type ChatState, type ClientMessage, type FilesState } from "../protocol"
 
 type ProjectState = { connected: boolean; title: string; chat: ChatState; files: FilesState }
 
@@ -7,7 +8,7 @@ const INITIAL: ProjectState = {
   connected: false,
   title: "",
   chat: { items: [], busy: false, retrying: false, ended: undefined },
-  files: { count: 0, version: "" },
+  files: { version: "" },
 }
 
 export function useProject(id: string) {
@@ -28,12 +29,18 @@ export function useProject(id: string) {
       ws.onopen = () => {
         attempt = 0
         setState((current) => ({ ...current, connected: true }))
+
         for (const message of queue.current.splice(0)) ws.send(message)
       }
+
       ws.onmessage = (event: MessageEvent<string>) => {
-        const message = JSON.parse(event.data) as ServerMessage
+        const message = parseServerMessage(event.data)
+
+        // Our own server: anything else is a bug, or a page older than the server.
+        if (message === undefined) throw new Error(`Unexpected message from the project: ${event.data.slice(0, 200)}`)
         setState({ connected: true, title: message.title, chat: message.chat, files: message.files })
       }
+
       ws.onclose = () => {
         if (closed) return
         setState((current) => ({ ...current, connected: false }))
@@ -53,6 +60,7 @@ export function useProject(id: string) {
 
   const send = useCallback((message: ClientMessage) => {
     const text = JSON.stringify(message)
+
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(text)
     else queue.current.push(text)
   }, [])
@@ -65,10 +73,22 @@ export function useProject(id: string) {
   }
 }
 
+const fileLists = compile(arr(str()))
+
 export async function listFiles(id: string): Promise<string[]> {
-  return (await (await fetch(paths.files(id))).json()) as string[]
+  const list: unknown = await ok(await fetch(paths.files(id))).json()
+
+  if (!fileLists.check(list)) throw new Error("The file list isn't a list of paths.")
+
+  return list
 }
 
 export async function readFile(id: string, path: string): Promise<string> {
-  return await (await fetch(paths.file(id, path))).text()
+  return await ok(await fetch(paths.file(id, path))).text()
+}
+
+function ok(response: Response): Response {
+  if (!response.ok) throw new Error(`${response.url}: ${response.status}`)
+
+  return response
 }

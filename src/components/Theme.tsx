@@ -5,7 +5,8 @@ import { iconButtonClass } from "./ui"
 // choice is per device: stored when it differs from the system's, otherwise the system leads.
 function theme() {
   const KEY = "stitch-theme"
-  // The browser's chrome around the page: --color-background in styles.css, in each theme.
+  // The browser's chrome around the page: --color-background in styles.css, in each theme. The light
+  // one is also public/manifest.webmanifest's colours, for the installed app's splash and title bar.
   const PAPER = { light: "#fafaf9", dark: "#0a0a0a" }
   const meta = document.createElement("meta")
   meta.name = "theme-color"
@@ -13,14 +14,17 @@ function theme() {
 
   const system = matchMedia("(prefers-color-scheme: dark)")
   const systemTheme = () => (system.matches ? "dark" : "light")
+
   const chosen = () => {
     try {
       const value = localStorage.getItem(KEY)
+
       return value === "light" || value === "dark" ? value : undefined
     } catch {
       return undefined
     }
   }
+
   const apply = () => {
     const current = chosen() ?? systemTheme()
     document.documentElement.dataset.theme = current
@@ -31,12 +35,14 @@ function theme() {
   document.addEventListener("click", (event) => {
     if (!(event.target instanceof Element) || event.target.closest("[data-theme-toggle]") === null) return
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark"
+
     try {
       if (next === systemTheme()) localStorage.removeItem(KEY)
       else localStorage.setItem(KEY, next)
     } catch {
       // Storage blocked: the switch lasts until the page closes.
     }
+
     apply()
   })
   apply()

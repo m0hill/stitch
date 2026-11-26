@@ -10,6 +10,7 @@ function inline(text: string): ReactNode[] {
 
   for (const match of text.matchAll(pattern)) {
     const index = match.index
+
     if (index > last) nodes.push(text.slice(last, index))
     const token = match[0]
     nodes.push(
@@ -25,6 +26,7 @@ function inline(text: string): ReactNode[] {
     )
     last = index + token.length
   }
+
   if (last < text.length) nodes.push(text.slice(last))
 
   return nodes
@@ -75,7 +77,9 @@ export function RichText({ text }: { text: string }) {
             </p>
           )
         }
+
         const List = block.kind
+
         return (
           <List
             key={index}

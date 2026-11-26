@@ -6,6 +6,13 @@ import { defineConfig } from "vite"
 
 export default defineConfig({
   server: { host: "0.0.0.0", port: 8799, allowedHosts: true },
+  resolve: {
+    alias: {
+      // ESLint (the app checker) requires esquery as CommonJS; its ES build would arrive as
+      // `{ default }`, without `parse`.
+      esquery: "esquery/dist/esquery.min.js",
+    },
+  },
   plugins: [
     cloudflare({ viteEnvironment: { name: "ssr" } }),
     tailwindcss(),

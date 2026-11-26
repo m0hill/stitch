@@ -1,6 +1,5 @@
 import { DurableObject } from "cloudflare:workers"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
-import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth"
 import { createModels } from "@earendil-works/pi-ai/models"
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai"
 import {
@@ -16,22 +15,20 @@ import {
   type ModelRef,
   type Wake,
 } from "@earendil-works/pi-durable"
-import {
-  DurableObjectSqliteDatabase,
-  openDurableObjectSqliteStorage,
-} from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
-import type { ClientMessage, ServerMessage } from "../protocol"
+import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite"
+import { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
+import { parseClientMessage, type ServerMessage } from "../protocol"
+import { appBindings } from "./appdb"
 import { credentials } from "./auth"
-import { chatState } from "./chat"
+import { ChatHistory } from "./chat"
 import { preview } from "./preview"
 import { SYSTEM_PROMPT } from "./prompt"
-import { builderTools } from "./tools"
+import { AppBuilder } from "./build"
+import { TEMPLATE } from "./template"
+import { buildCheck, builderTools } from "./tools"
 import { APP_ROOT, SqliteFs } from "./vfs"
 
-// pi-ai finds its OAuth code (token refresh) through import.meta.url, which a bundled Worker lacks;
-// registering the flows statically, as pi's standalone Bun build does, sidesteps that.
-registerBunOAuthFlows()
-
+// Set when a conversation is created: existing projects keep the model they started with.
 const MODEL = { provider: "openai", modelId: "gpt-6.2-sol" } satisfies ModelRef
 const context = BACKGROUND_CONTEXT
 const HEARTBEAT_MS = 60_000
@@ -40,22 +37,43 @@ type Agent = { harness: Harness; root: Conversation }
 
 export class ProjectDO extends DurableObject<Env> {
   readonly #id: string
-  // Host tables share Pi's queue on this storage, so a Pi transaction can't roll their writes back.
+  // Pi's storage and the host's tables (files, title) share this database and its queue, so a Pi
+  // transaction can't roll their writes back.
   readonly #db: DurableObjectSqliteDatabase
   readonly #fs: Promise<SqliteFs>
-  readonly #titles: Promise<void>
+  readonly #builder: Promise<AppBuilder>
+  readonly #title: Promise<{ value: string }>
   #agent: Promise<Agent> | undefined
   #watching: Promise<ConversationWatch> | undefined
   #lastState = ""
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
-    this.#id = ctx.id.toString()
-    this.#db = new DurableObjectSqliteDatabase(ctx.storage)
-    this.#fs = SqliteFs.open(`project:${this.#id}`, this.#db)
-    this.#titles = this.#db.exec("CREATE TABLE IF NOT EXISTS project_title (title TEXT NOT NULL)")
+    const id = ctx.id.toString()
+    this.#id = id
+    const db = new DurableObjectSqliteDatabase(ctx.storage)
+    this.#db = db
+    this.#fs = (async () => {
+      const fs = await SqliteFs.open(`project:${id}`, db)
+      await fs.seed(TEMPLATE)
+
+      return fs
+    })()
+    this.#builder = this.#fs.then((fs) => AppBuilder.open(fs, db))
+    this.#title = (async () => {
+      await db.exec("CREATE TABLE IF NOT EXISTS project_title (title TEXT NOT NULL)")
+      const row = await db.get<{ title: string }>("SELECT title FROM project_title")
+
+      return { value: row?.title ?? "" }
+    })()
+
     // Woken with browsers still attached (after an eviction): they need the chat again.
-    if (ctx.getWebSockets().length > 0) void this.#watchChat()
+    if (ctx.getWebSockets().length > 0) {
+      void this.#watchChat().then(
+        () => this.#send(this.ctx.getWebSockets()),
+        () => this.#closeSockets(),
+      )
+    }
   }
 
   // The agent opens on first need: serving the app's files doesn't.
@@ -64,6 +82,7 @@ export class ProjectDO extends DurableObject<Env> {
       // Armed before anything can throw, so an object whose open fails is started again.
       const fallback = Date.now() + HEARTBEAT_MS
       const current = await this.ctx.storage.getAlarm()
+
       if (current === null || current > fallback) await this.ctx.storage.setAlarm(fallback)
 
       const models = createModels({ credentials: credentials(this.env) })
@@ -74,12 +93,13 @@ export class ProjectDO extends DurableObject<Env> {
         defineExtension({
           name: "builder",
           tools: builderTools(fs, this.env, this.#id),
+          hooks: [buildCheck(await this.#builder)],
           sections: [section("preamble", () => SYSTEM_PROMPT, { tag: false })],
         }),
       )
 
       const harness = await Harness.open(
-        await openDurableObjectSqliteStorage(this.ctx.storage),
+        await SqliteStorage.open(this.#db),
         {
           models,
           registry,
@@ -92,6 +112,7 @@ export class ProjectDO extends DurableObject<Env> {
         },
         context,
       )
+
       // A harness that fails closes itself; starting the object again opens a new one.
       void harness.closed.then(() => this.ctx.abort("Harness closed"))
       const root = await harness.root(context)
@@ -114,6 +135,7 @@ export class ProjectDO extends DurableObject<Env> {
   async #work(action: (agent: Agent) => Promise<void>): Promise<void> {
     const agent = await this.#open()
     await this.#arm({ ...agent.harness.wake(), active: true })
+
     try {
       await action(agent)
     } finally {
@@ -123,10 +145,12 @@ export class ProjectDO extends DurableObject<Env> {
 
   async #arm(wake: Wake): Promise<void> {
     const heartbeat = wake.active ? Date.now() + HEARTBEAT_MS : undefined
+
     const at =
       heartbeat === undefined || wake.at === undefined
         ? (heartbeat ?? wake.at)
         : Math.min(heartbeat, wake.at)
+
     if (at === undefined) await this.ctx.storage.deleteAlarm()
     else await this.ctx.storage.setAlarm(at)
   }
@@ -135,11 +159,19 @@ export class ProjectDO extends DurableObject<Env> {
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("Expected a WebSocket", { status: 426 })
     }
+
     const { 0: client, 1: server } = new WebSocketPair()
     // Accepted first, so a socket closing meanwhile doesn't leave the watch without browsers.
     this.ctx.acceptWebSocket(server)
-    await this.#watchChat()
-    server.send(this.#lastState)
+
+    try {
+      await this.#watchChat()
+    } catch (error) {
+      server.close(1011, "Could not open the chat")
+      throw error
+    }
+
+    this.#send([server])
 
     return new Response(null, { status: 101, webSocket: client })
   }
@@ -157,10 +189,10 @@ export class ProjectDO extends DurableObject<Env> {
   async preview(request: Request, path: string): Promise<Response> {
     return await preview(
       {
-        fs: await this.#fs,
+        builder: await this.#builder,
         loader: this.env.LOADER,
         name: this.#id,
-        env: { DB: this.ctx.exports.AppDatabase({ props: { projectId: this.#id } }) },
+        env: appBindings(this.ctx, this.#id),
       },
       request,
       path,
@@ -168,23 +200,35 @@ export class ProjectDO extends DurableObject<Env> {
   }
 
   override async webSocketMessage(_socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
-    if (typeof data !== "string") return
-    const message = JSON.parse(data) as ClientMessage
+    const message = data instanceof ArrayBuffer ? undefined : parseClientMessage(data)
+
+    if (message === undefined) return
 
     await this.#work(async ({ root }) => {
       if (message.type === "stop") await root.abort(context)
+
       if (message.type === "prompt") {
-        await this.#titles
-        await this.#db.run(
-          "INSERT INTO project_title (title) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM project_title)",
-          titleFrom(message.text),
-        )
+        const title = await this.#title
+
+        if (title.value === "") {
+          title.value = titleFrom(message.text)
+          await this.#db.run("INSERT INTO project_title (title) VALUES (?)", title.value)
+        }
+
         await root.submit(
-          // Sent mid-run, it joins the run after the current tool round instead of waiting for it.
-          { type: "input", content: message.text, requestId: crypto.randomUUID(), whenBusy: "steer" },
+          // Sent mid-run, it joins the run after the current tool round instead of waiting for it,
+          // and Stop leaves it for the next run rather than dropping what the person typed.
+          {
+            type: "input",
+            content: message.text,
+            requestId: crypto.randomUUID(),
+            whenBusy: "steer",
+            onAbort: "keep",
+          },
           context,
         )
       }
+
       // Picks up a run that stopped without an answer, from where it stopped.
       if (message.type === "continue") {
         try {
@@ -199,15 +243,18 @@ export class ProjectDO extends DurableObject<Env> {
 
   override async webSocketClose(socket: WebSocket): Promise<void> {
     socket.close()
-    await this.#dropSocket()
+    await this.#dropSocket(socket)
   }
 
-  override async webSocketError(): Promise<void> {
-    await this.#dropSocket()
+  override async webSocketError(socket: WebSocket): Promise<void> {
+    await this.#dropSocket(socket)
   }
 
-  async #dropSocket(): Promise<void> {
-    if (this.ctx.getWebSockets().length > 0 || this.#watching === undefined) return
+  // The closing socket can still be listed while its close event runs.
+  async #dropSocket(closing: WebSocket): Promise<void> {
+    const open = this.ctx.getWebSockets().filter((socket) => socket !== closing)
+
+    if (open.length > 0 || this.#watching === undefined) return
     const watching = this.#watching
     this.#watching = undefined
     await (await watching).stop()
@@ -218,33 +265,53 @@ export class ProjectDO extends DurableObject<Env> {
     const watching = (this.#watching ??= (async () => {
       const { root } = await this.#open()
       const watch = await root.watch(context)
-      await this.#broadcast(watch.value)
+      const history = new ChatHistory(root)
+
+      try {
+        await this.#render(history, watch.value)
+      } catch (error) {
+        await watch.stop()
+        throw error
+      }
+
       watch.start(async (call) => {
-        if (call.kind === "value") await this.#broadcast(call.value)
+        if (call.kind === "value") {
+          await this.#render(history, call.value)
+          this.#send(this.ctx.getWebSockets())
+        }
       })
       void watch.closed.then(() => {
-        if (this.#watching === watching) this.#watching = undefined
+        if (this.#watching !== watching) return
+        this.#watching = undefined
+        // Browsers still here would wait forever; reconnecting starts a new watch.
+        this.#closeSockets()
       })
 
       return watch
     })())
+
+    watching.catch(() => {
+      if (this.#watching === watching) this.#watching = undefined
+    })
 
     return watching
   }
 
   // Files change only through the agent's tools, each of which also changes the conversation, so
   // every file change reaches the browsers here.
-  async #broadcast(view: ConversationView): Promise<void> {
-    await this.#titles
-    const title = await this.#db.get<{ title: string }>("SELECT title FROM project_title")
+  async #render(history: ChatHistory, view: ConversationView): Promise<void> {
     const message: ServerMessage = {
       type: "state",
-      title: title?.title ?? "",
-      chat: chatState(view),
+      title: (await this.#title).value,
+      chat: await history.state(view, context),
       files: await (await this.#fs).state(),
     }
+
     this.#lastState = JSON.stringify(message)
-    for (const socket of this.ctx.getWebSockets()) {
+  }
+
+  #send(sockets: WebSocket[]): void {
+    for (const socket of sockets) {
       try {
         socket.send(this.#lastState)
       } catch {
@@ -252,10 +319,15 @@ export class ProjectDO extends DurableObject<Env> {
       }
     }
   }
+
+  #closeSockets(): void {
+    for (const socket of this.ctx.getWebSockets()) socket.close(1012, "Restarting")
+  }
 }
 
 function titleFrom(prompt: string): string {
   const line = prompt.trim().split("\n")[0] ?? ""
+
   if (line.length <= 48) return line
 
   return `${line.slice(0, 48).replace(/\s+\S*$/, "")}…`

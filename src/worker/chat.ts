@@ -1,42 +1,103 @@
-import type { Message } from "@earendil-works/pi-ai"
-import { LiveDoc, type ConversationView, type LiveState } from "@earendil-works/pi-durable"
+import {
+  AssistantEntry,
+  InboxDoc,
+  LiveDoc,
+  UserEntry,
+  type Conversation,
+  type ConversationView,
+  type EntryId,
+  type EntryRecord,
+  type ConversationDocToken,
+  type JsonObject,
+} from "@earendil-works/pi-durable"
+import type { Context } from "@earendil-works/chord/context"
 import type { ChatItem, ChatState } from "../protocol"
 
-const textOf = (content: Message["content"] & {}) =>
-  typeof content === "string"
-    ? content
-    : content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("").trim()
+// A message's content as stored or streamed: plain text, or parts of which only text is shown.
+type Content = string | { readonly type: string; readonly text?: string }[]
 
-export function chatState(view: ConversationView): ChatState {
-  const live = view.docs[LiveDoc.definition.kind] as LiveState | undefined
-  const busy = live?.run !== undefined
-  const items: ChatItem[] = []
+const textOf = (content: Content) =>
+  Array.isArray(content)
+    ? content.flatMap((part) => (part.type === "text" && part.text !== undefined ? [part.text] : [])).join("").trim()
+    : content
 
-  for (const entry of view.entries) {
-    for (const [index, message] of (entry.model ?? []).entries()) {
-      const key = `${entry.id}:${index}`
-      if (message.role === "user") items.push({ kind: "user", key, text: textOf(message.content) })
-      if (message.role === "assistant") {
-        const text = textOf(message.content)
-        if (text !== "") items.push({ kind: "builder", key, text })
-      }
+const viewDoc = <T extends JsonObject>(view: ConversationView, token: ConversationDocToken<T>): T | undefined =>
+  // SAFETY: a view's docs are keyed by kind, and pi-durable keeps each document under its token's kind.
+  view.docs[token.definition.kind] as T | undefined
+
+// What each side said, from the first message on. A conversation view holds only its newest entries,
+// so the start of a long build would drop out of the chat.
+export class ChatHistory {
+  readonly #root: Conversation
+  readonly #items: ChatItem[] = []
+  #last: EntryId | undefined
+
+  constructor(root: Conversation) {
+    this.#root = root
+  }
+
+  async state(view: ConversationView, context: Context): Promise<ChatState> {
+    // Loads what came before the view's window: everything at first, and later any entries that
+    // dropped out of the window between two updates.
+    if (view.before !== undefined && (this.#last === undefined || view.before > this.#last)) {
+      let cursor
+
+      do {
+        const query = { minEntryId: this.#last, maxEntryId: view.before, order: "ascending" } as const
+        const page = await this.#root.entries(query, 200, cursor, context)
+        this.#add(page.items)
+        cursor = page.next
+      } while (cursor !== undefined)
+    }
+
+    this.#add(view.entries)
+    const live = viewDoc(view, LiveDoc)
+    const busy = live?.run !== undefined
+    const partial = live?.generation?.message
+    const streamed = partial === undefined ? "" : textOf(partial.content)
+    const failure = busy ? undefined : live?.runFailure
+    // Notes sent while the builder works wait here until it can take them in.
+    const inbox = viewDoc(view, InboxDoc)
+
+    const queued = (inbox?.items ?? []).flatMap((item): ChatItem[] =>
+      item.mode === "write"
+        ? []
+        : [{ kind: "user", key: `queued:${item.id}`, text: textOf(item.content) }],
+    )
+
+    return {
+      items: [
+        ...this.#items,
+        ...(streamed === "" ? [] : [{ kind: "builder", key: "live", text: streamed } satisfies ChatItem]),
+        ...queued,
+      ],
+      busy,
+      retrying: live?.generation?.retry !== undefined,
+      ended:
+        failure === undefined
+          ? undefined
+          : failure.reason === "aborted"
+            ? { stopped: true }
+            : { stopped: false, detail: failure.detail },
     }
   }
-  const partial = live?.generation?.message
-  const streamed = partial === undefined ? "" : textOf(partial.content as Message["content"])
-  if (streamed !== "") items.push({ kind: "builder", key: "live", text: streamed })
 
-  const failure = busy ? undefined : live?.runFailure
+  #add(entries: readonly EntryRecord[]): void {
+    for (const entry of entries) {
+      if (this.#last !== undefined && entry.id <= this.#last) continue
+      this.#last = entry.id
+      const message = entry.model?.[0]
 
-  return {
-    items,
-    busy,
-    retrying: live?.generation?.retry !== undefined,
-    ended:
-      failure === undefined
-        ? undefined
-        : failure.reason === "aborted"
-          ? { stopped: true }
-          : { stopped: false, detail: failure.detail },
+      if (message === undefined) continue
+      const text = textOf(message.content)
+
+      if (UserEntry.is(entry)) this.#items.push({ kind: "user", key: String(entry.id), text })
+      // A failed attempt is saved before its retry, which then says it all again.
+      const failed = message.role === "assistant" && message.stopReason === "error"
+
+      if (AssistantEntry.is(entry) && text !== "" && !failed) {
+        this.#items.push({ kind: "builder", key: String(entry.id), text })
+      }
+    }
   }
 }

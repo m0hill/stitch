@@ -29,6 +29,7 @@ export function Composer({
 
   useLayoutEffect(() => {
     const textarea = ref.current
+
     if (textarea === null) return
     textarea.style.height = "auto"
     textarea.style.height = `${Math.min(textarea.scrollHeight, maxHeight)}px`
@@ -36,6 +37,7 @@ export function Composer({
 
   const submit = () => {
     const text = value.trim()
+
     if (text === "") return
     onSubmit(text)
     onChange("")
@@ -54,6 +56,7 @@ export function Composer({
     <form
       onSubmit={(event) => {
         event.preventDefault()
+
         if (busy) onStop?.()
         else submit()
       }}

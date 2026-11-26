@@ -51,8 +51,10 @@ type Turn = { speaker: "you"; item: ChatItem } | { speaker: "builder"; key: stri
 
 function turns(items: ChatItem[]): Turn[] {
   const result: Turn[] = []
+
   for (const item of items) {
     const last = result.at(-1)
+
     if (item.kind === "user") result.push({ speaker: "you", item })
     else if (last?.speaker === "builder") last.items.push(item)
     else result.push({ speaker: "builder", key: item.key, items: [item] })
@@ -90,6 +92,7 @@ export function Chat({ chat, connected, onPrompt, onStop, onContinue }: Props) {
 
   useEffect(() => {
     const element = scroller.current
+
     if (element !== null && pinned.current) element.scrollTop = element.scrollHeight
   }, [chat])
 

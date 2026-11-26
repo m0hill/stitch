@@ -12,6 +12,7 @@ export class AppDataDO extends DurableObject<Env> {
   query(sql: string, params: SqlValue[]): QueryResult {
     const totalChanges = () =>
       this.ctx.storage.sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n
+
     const before = totalChanges()
     const rows = this.ctx.storage.sql.exec<Record<string, SqlValue>>(sql, ...params).toArray()
 
@@ -21,8 +22,8 @@ export class AppDataDO extends DurableObject<Env> {
   schema(): { sql: string; rows: number }[] {
     const tables = this.ctx.storage.sql
       .exec<{ name: string; sql: string }>(
-        // Tables starting with _ are Cloudflare's own (_cf_KV).
-        "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+        // _cf_ tables are Cloudflare's own (_cf_KV).
+        "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite_%' ORDER BY name",
       )
       .toArray()
 
@@ -37,7 +38,7 @@ export class AppDataDO extends DurableObject<Env> {
 
 const appData = (env: Env, projectId: string) => env.APP_DATA.get(env.APP_DATA.idFromName(projectId))
 
-// What a generated app's worker.js gets as env.DB. Its props name the project, fixed by the
+// What a generated app's server gets as env.DB. Its props name the project, fixed by the
 // builder when it loads the app, so an app can only open its own database.
 export class AppDatabase extends WorkerEntrypoint<Env, { projectId: string }> {
   async query(sql: string, ...params: SqlValue[]): Promise<Record<string, SqlValue>[]> {
@@ -51,19 +52,26 @@ export class AppDatabase extends WorkerEntrypoint<Env, { projectId: string }> {
   }
 }
 
+// The bindings a generated app's server gets as its env.
+export const appBindings = (ctx: DurableObjectState, projectId: string) => ({
+  DB: ctx.exports.AppDatabase({ props: { projectId } }),
+})
+
+export type AppBindings = ReturnType<typeof appBindings>
+
 export const DATABASE_PROMPT = `Data:
 
-- Data only this person needs on this device (settings, a personal to-do list) can live in the browser (localStorage), with no backend.
-- Data that should be shared, or kept across devices (anything several people use, posts, sign-ups, scores, an inventory), goes in the app's database through worker.js.
-- The database is SQLite. In worker.js: \`const rows = await env.DB.query("SELECT * FROM todos WHERE done = ?", 0)\` returns an array of row objects; \`const { changes } = await env.DB.run("INSERT INTO todos (title) VALUES (?)", title)\` changes data. Always pass values as ? parameters, never by building SQL strings.
-- Create tables with the database tool before the worker uses them, and check them there too (call it without sql to see every table). Keep each table's CREATE TABLE IF NOT EXISTS at the top of worker.js's fetch as well, so the app still works on an empty database.
+- Data only this person needs on this device (settings, a personal to-do list) can live in the browser (localStorage), with no server code.
+- Data that should be shared, or kept across devices (anything several people use, posts, sign-ups, scores, an inventory), goes in the app's database through src/server.ts.
+- The database is SQLite, the server's c.env.DB: \`const rows = await c.env.DB.query<Todo>("SELECT * FROM todos WHERE done = ?", 0)\` returns an array of rows; \`const { changes } = await c.env.DB.run("INSERT INTO todos (title) VALUES (?)", title)\` changes data. Always pass values as ? parameters, never by building SQL strings.
+- Create tables with the database tool before the server uses them, and check them there too (call it without sql to see every table). Also run each table's CREATE TABLE IF NOT EXISTS in the server before using it, so the app still works on an empty database.
 - Data in the database is real: never drop a table or delete rows the person didn't ask to remove. Change tables with ALTER TABLE.`
 
 export const databaseTool = (env: Env, projectId: string) =>
   defineTool({
     name: "database",
     description:
-      "Run SQL (SQLite) on the app's database, the one worker.js reaches as env.DB. Use it to create or change tables and to check data. Without sql, lists the tables with their columns and row counts.",
+      "Run SQL (SQLite) on the app's database, the one src/server.ts reaches as c.env.DB. Use it to create or change tables and to check data. Without sql, lists the tables with their columns and row counts.",
     parameters: obj(
       {
         sql: opt(str({ description: "One SQL statement. Use ? for values." })),
@@ -76,6 +84,7 @@ export const databaseTool = (env: Env, projectId: string) =>
 
       if (sql === undefined) {
         const tables = await db.schema()
+
         const text =
           tables.length === 0
             ? "The database has no tables yet."
@@ -86,6 +95,7 @@ export const databaseTool = (env: Env, projectId: string) =>
 
       const { rows, changes } = await db.query(sql, params ?? [])
       const shown = rows.slice(0, 50)
+
       const text =
         rows.length === 0
           ? `OK. ${changes} rows changed.`

@@ -1,0 +1,173 @@
+import {
+  createApp,
+  createMemoryStorage,
+  InMemoryFileSystem,
+  installDependencies,
+  type AssetStorage,
+  type CreateAppResult,
+} from "@cloudflare/worker-bundler"
+import type { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
+import { APP_ERROR } from "../protocol"
+import type { SqliteFs } from "./vfs"
+
+// Turns the app's files (laid out as template.ts) into what the preview serves: index.html and
+// public/ as they are, src/main.tsx bundled for the browser as main.js, and src/server.ts bundled
+// as the app's server.
+export type Build =
+  | {
+      ok: true
+      version: string
+      app: CreateAppResult
+      assets: AssetStorage
+      /** The sources it was built from, installed packages included. */
+      files: InMemoryFileSystem
+    }
+  | { ok: false; error: string }
+
+const decoder = new TextDecoder()
+
+// Installed packages by package.json, shared by every project in this isolate.
+const installed = new Map<string, Promise<Map<string, string>>>()
+
+export class AppBuilder {
+  readonly #fs: SqliteFs
+  readonly #db: DurableObjectSqliteDatabase
+  #last: { version: string; build: Promise<Build> } | undefined
+
+  private constructor(fs: SqliteFs, db: DurableObjectSqliteDatabase) {
+    this.#fs = fs
+    this.#db = db
+  }
+
+  static async open(fs: SqliteFs, db: DurableObjectSqliteDatabase): Promise<AppBuilder> {
+    // The packages installed last, kept so a woken project needn't download them again.
+    await db.exec(
+      "CREATE TABLE IF NOT EXISTS app_packages (manifest TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (manifest, path))",
+    )
+
+    return new AppBuilder(fs, db)
+  }
+
+  /** The build of the app's current files, made once per version. */
+  async build(): Promise<Build> {
+    // The version first: files changed after it are built under this older version, which no
+    // later call asks for.
+    const { version } = await this.#fs.state()
+
+    if (this.#last?.version !== version) this.#last = { version, build: this.#make(version) }
+
+    return await this.#last.build
+  }
+
+  async #make(version: string): Promise<Build> {
+    try {
+      const files = new InMemoryFileSystem()
+      const assets: Record<string, string | ArrayBuffer> = {}
+
+      for (const { path, data } of await this.#fs.appContents()) {
+        if (path === "index.html") assets["/index.html"] = withErrorReporting(decoder.decode(data))
+        else if (path.startsWith("public/")) assets[path.slice("public".length)] = data.buffer
+        else files.write(path, decoder.decode(data))
+      }
+
+      const manifest = files.read("package.json")
+
+      if (manifest === null) throw new Error("package.json is missing.")
+
+      for (const [path, text] of await this.#packages(manifest)) files.write(path, text)
+      checkImports(files)
+
+      const app = await createApp({
+        files,
+        server: "src/server.ts",
+        client: "src/main.tsx",
+        jsx: "automatic",
+        jsxImportSource: "react",
+        assets,
+      })
+
+      return { ok: true, version, app, assets: createMemoryStorage(app.assets), files }
+    } catch (error) {
+      return { ok: false, error: (error instanceof Error ? error.message : String(error)).slice(0, 4000) }
+    }
+  }
+
+  #packages(manifest: string): Promise<Map<string, string>> {
+    let packages = installed.get(manifest)
+
+    if (packages === undefined) {
+      packages = this.#load(manifest)
+      installed.set(manifest, packages)
+      packages.catch(() => installed.delete(manifest))
+    }
+
+    return packages
+  }
+
+  async #load(manifest: string): Promise<Map<string, string>> {
+    const stored = await this.#db.all<{ path: string; text: string }>(
+      "SELECT path, text FROM app_packages WHERE manifest = ?",
+      manifest,
+    )
+
+    if (stored.length > 0) return new Map(stored.map((row) => [row.path, row.text]))
+
+    const files = new InMemoryFileSystem({ "package.json": manifest })
+    // devDependencies too: the checker needs their types (@types/react).
+    const { warnings } = await installDependencies(files, { dev: true })
+
+    if (warnings.length > 0) throw new Error(`Some packages couldn't be installed:\n${warnings.join("\n")}`)
+    const packages = new Map(files.list("node_modules/").map((path) => [path, files.read(path) ?? ""]))
+    await this.#db.run("DELETE FROM app_packages")
+
+    for (const [path, text] of packages) {
+      await this.#db.run("INSERT INTO app_packages (manifest, path, text) VALUES (?, ?, ?)", manifest, path, text)
+    }
+
+    return packages
+  }
+}
+
+// The bundler leaves an import it can't find for the browser, which then fails to load the app.
+function checkImports(files: InMemoryFileSystem): void {
+  const missing: string[] = []
+
+  for (const path of files.list("src/")) {
+    const code = files.read(path) ?? ""
+
+    for (const [, specifier = ""] of code.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["']([^"'./][^"']*)["']/g)) {
+      if (specifier.includes(":")) continue
+      const name = specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/")
+
+      if (files.read(`node_modules/${name}/package.json`) === null) {
+        missing.push(`${path} imports "${specifier}", which isn't installed: add "${name}" to package.json.`)
+      }
+    }
+  }
+
+  if (missing.length > 0) throw new Error(missing.join("\n"))
+}
+
+// Tells the builder window about errors in the running app, so the person can ask for a fix.
+const ERROR_REPORTING = `<script>(() => {
+  const send = (error) => parent !== window && parent.postMessage({ type: "${APP_ERROR}", message: String(error).slice(0, 2000) }, "*");
+  addEventListener("error", (event) => send(event.error?.stack ?? event.message));
+  addEventListener("unhandledrejection", (event) => send(event.reason?.stack ?? event.reason));
+})()</script>`
+
+function withErrorReporting(html: string): string {
+  const head = html.search(/<head[^>]*>/i)
+
+  if (head === -1) return `${ERROR_REPORTING}${html}`
+  const end = html.indexOf(">", head) + 1
+
+  return `${html.slice(0, end)}${ERROR_REPORTING}${html.slice(end)}`
+}
+
+/** Shown in the preview when the app doesn't build; it reports the build error like a crash. */
+export function brokenPage(error: string): string {
+  return `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+<script>parent !== window && parent.postMessage({ type: "${APP_ERROR}", message: ${JSON.stringify(error).replaceAll("<", "\\u003c")} }, "*")</script>
+<body style="margin:0;height:100vh;display:grid;place-items:center;font:15px system-ui,sans-serif;color-scheme:light dark;color:GrayText;background:Canvas">
+Something in the app needs fixing.</body>`
+}
