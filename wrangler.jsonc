@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "stitch",
+  "main": "src/server.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [
+      { "name": "PROJECT", "class_name": "ProjectDO" },
+      { "name": "AUTH", "class_name": "AuthDO" },
+      { "name": "APP_DATA", "class_name": "AppDataDO" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["ProjectDO", "AuthDO"] },
+    { "tag": "v2", "new_sqlite_classes": ["AppDataDO"] }
+  ],
+  "worker_loaders": [{ "binding": "LOADER" }],
+  "observability": { "enabled": true }
+}

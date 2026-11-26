@@ -1,0 +1,3 @@
+# The "openai" entry of a pi auth.json (OpenAI's official "Sign in with ChatGPT" login), on one line:
+# OPENAI_AUTH='{"openai":{"type":"oauth","access":"...","refresh":"...","expires":0,"clientId":"...","scopes":[]}}'
+OPENAI_AUTH=''

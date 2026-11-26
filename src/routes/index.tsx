@@ -1,0 +1,175 @@
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
+import { X } from "lucide-react"
+import { useEffect, useState, type CSSProperties } from "react"
+import { Composer } from "../components/Composer"
+import { Wordmark } from "../components/Logo"
+import { ThemeToggle } from "../components/Theme"
+import { iconButtonClass } from "../components/ui"
+import { newProjectId, paths } from "../protocol"
+import { loadRecents, removeRecent, timeAgo, type Recent } from "../lib/recents"
+import { inkStyle, voiceStyle } from "../lib/voice"
+
+export const Route = createFileRoute("/")({ component: Home })
+
+const IDEAS = [
+  { label: "Habit tracker", prompt: "A habit tracker: add habits, tick them off each day, and see a streak for each." },
+  { label: "Split the bill", prompt: "A bill splitter: enter the total, the tip, and who's paying, and show what each person owes." },
+  { label: "Recipe box", prompt: "A recipe box where I can save recipes with ingredients and steps, and search them." },
+  { label: "Focus timer", prompt: "A pomodoro focus timer with work and break sessions, a progress ring, and a gentle sound." },
+  { label: "Café page", prompt: "A landing page for a small neighborhood café, with the menu, opening hours, and a map link." },
+]
+
+const greeting = (hour: number) =>
+  hour < 5 ? "Still up?" : hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening."
+
+const QUESTION: readonly (readonly [string, number, number, string?])[] = [
+  ["What", 820, 100],
+  ["shall", 220, 0],
+  ["we", 540, 40],
+  ["make", 760, 100, "text-ink-text [--ink:var(--color-riso-pink)]"],
+  ["today?", 700, 100, "-rotate-2 rounded-xl bg-riso-yellow px-2 text-on-ink italic"],
+]
+
+function Word({ children, weight, rond, delay, className = "" }: { children: string; weight: number; rond: number; delay: number; className?: string | undefined }) {
+  return (
+    <>
+      <span
+        className={`inflate ${className}`}
+        style={{ "--to-weight": weight, "--to-rond": rond, animationDelay: `${delay}ms` } as CSSProperties}
+      >
+        {children}
+      </span>{" "}
+    </>
+  )
+}
+
+const number = (index: number) => String(index + 1).padStart(2, "0")
+
+function Home() {
+  const navigate = useNavigate()
+  const [recents, setRecents] = useState<Recent[]>([])
+  const [draft, setDraft] = useState("")
+  // The greeting depends on the reader's clock, so it waits for the browser.
+  const [hello, setHello] = useState("Hello.")
+
+  useEffect(() => {
+    setRecents(loadRecents())
+    setHello(greeting(new Date().getHours()))
+  }, [])
+
+  const start = (prompt: string) => {
+    const id = newProjectId()
+    void navigate({ to: "/project/$id", params: { id }, search: { q: prompt } })
+  }
+
+  let delay = 150
+  const beat = () => (delay += 110)
+
+  return (
+    <div className="min-h-dvh">
+      <header className="gutter mx-auto flex max-w-6xl items-center gap-2 pt-[max(1rem,env(safe-area-inset-top))] pb-4">
+        <Link to="/" className="py-1">
+          <Wordmark />
+        </Link>
+        <span className="flex-1" />
+        <span className="label text-subtle max-sm:hidden">
+          {recents.length === 0 ? "" : `${recents.length} ${recents.length === 1 ? "app" : "apps"}`}
+        </span>
+        <div className="-mr-2">
+          <ThemeToggle />
+        </div>
+      </header>
+
+      <main className="gutter mx-auto max-w-6xl pb-24">
+        <section className="pt-[7vh] sm:pt-[11vh]">
+          <h1 className="mb-10 flex flex-col gap-1 sm:mb-14">
+            <span className="text-2xl text-muted sm:text-3xl">
+              {hello.split(" ").map((word) => (
+                <Word key={word} weight={250} rond={0} delay={beat()}>
+                  {word}
+                </Word>
+              ))}
+            </span>
+            <span className="text-5xl leading-[1.02] tracking-tight sm:text-7xl">
+              {QUESTION.map(([word, weight, rond, extra]) => (
+                <Word key={word} weight={weight} rond={rond} delay={beat()} className={extra}>
+                  {word}
+                </Word>
+              ))}
+            </span>
+          </h1>
+
+          <div className="max-w-2xl" style={inkStyle("pink")}>
+            <Composer
+              size="large"
+              autoFocus
+              value={draft}
+              onChange={setDraft}
+              placeholder="Describe an app in plain words: a to-do list that sorts tasks by how urgent they are…"
+              onSubmit={start}
+            />
+            <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 pl-1">
+              <span className="label text-subtle">Try</span>
+              {IDEAS.map((idea) => (
+                <button
+                  key={idea.label}
+                  type="button"
+                  onClick={() => setDraft(idea.prompt)}
+                  className="link cursor-pointer py-1 text-[15px] font-medium"
+                >
+                  {idea.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {recents.length > 0 && (
+          <section aria-label="Your apps" className="mt-24 sm:mt-32">
+            <h2 className="label mb-6 flex items-center gap-3 text-subtle after:h-px after:flex-1 after:bg-border">
+              Your apps
+            </h2>
+            <ul className="grid grid-cols-1 gap-x-8 gap-y-12 min-[30rem]:grid-cols-2 lg:grid-cols-3 sm:[&>*:nth-child(even)]:mt-16">
+              {recents.map((recent, index) => (
+                <li key={recent.id} className="group relative" style={voiceStyle(recent.id)}>
+                  <Link to="/project/$id" params={{ id: recent.id }} className="flex flex-col gap-2">
+                    <span className="label grid size-9 place-items-center rounded-full bg-ink text-on-ink">
+                      {number(index)}
+                    </span>
+                    <span className="relative block aspect-[4/3] overflow-hidden bg-raised">
+                      <iframe
+                        src={paths.preview(recent.id)}
+                        title=""
+                        tabIndex={-1}
+                        loading="lazy"
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-0 left-0 h-[400%] w-[400%] origin-top-left scale-25 bg-[#fff] transition-transform duration-700 ease-out group-hover:scale-[0.2575]"
+                      />
+                    </span>
+                    <span className="flex flex-col gap-1 pt-1">
+                      <span className="voice morph truncate text-2xl leading-tight tracking-tight can-hover:group-hover:rond-100 can-hover:group-hover:text-ink-text">
+                        {recent.title}
+                      </span>
+                      <span className="label text-subtle">{timeAgo(recent.updatedAt)}</span>
+                    </span>
+                  </Link>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${recent.title} from this list`}
+                    onClick={() => {
+                      removeRecent(recent.id)
+                      setRecents(loadRecents())
+                    }}
+                    className={`${iconButtonClass("plain", "sm")} absolute top-0 right-0 text-subtle can-hover:opacity-0 can-hover:group-hover:opacity-100 focus-visible:opacity-100`}
+                  >
+                    <X className="size-4" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </main>
+    </div>
+  )
+}

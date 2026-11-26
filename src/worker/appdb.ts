@@ -1,0 +1,96 @@
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers"
+import { defineTool } from "@earendil-works/pi-durable"
+import { arr, nul, num, obj, opt, str, union } from "@earendil-works/pi-schema"
+
+type SqlValue = string | number | null | ArrayBuffer
+
+type QueryResult = { rows: Record<string, SqlValue>[]; changes: number }
+
+// A generated app's data: its own SQLite, in its own Durable Object, so the app can never reach
+// the project's files or conversation. One per project, named by the project's object id.
+export class AppDataDO extends DurableObject<Env> {
+  query(sql: string, params: SqlValue[]): QueryResult {
+    const totalChanges = () =>
+      this.ctx.storage.sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n
+    const before = totalChanges()
+    const rows = this.ctx.storage.sql.exec<Record<string, SqlValue>>(sql, ...params).toArray()
+
+    return { rows, changes: totalChanges() - before }
+  }
+
+  schema(): { sql: string; rows: number }[] {
+    const tables = this.ctx.storage.sql
+      .exec<{ name: string; sql: string }>(
+        // Tables starting with _ are Cloudflare's own (_cf_KV).
+        "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+      )
+      .toArray()
+
+    return tables.map((table) => ({
+      sql: table.sql,
+      rows: this.ctx.storage.sql
+        .exec<{ n: number }>(`SELECT count(*) AS n FROM "${table.name.replaceAll('"', '""')}"`)
+        .one().n,
+    }))
+  }
+}
+
+const appData = (env: Env, projectId: string) => env.APP_DATA.get(env.APP_DATA.idFromName(projectId))
+
+// What a generated app's worker.js gets as env.DB. Its props name the project, fixed by the
+// builder when it loads the app, so an app can only open its own database.
+export class AppDatabase extends WorkerEntrypoint<Env, { projectId: string }> {
+  async query(sql: string, ...params: SqlValue[]): Promise<Record<string, SqlValue>[]> {
+    return (await appData(this.env, this.ctx.props.projectId).query(sql, params)).rows
+  }
+
+  async run(sql: string, ...params: SqlValue[]): Promise<{ changes: number }> {
+    const { changes } = await appData(this.env, this.ctx.props.projectId).query(sql, params)
+
+    return { changes }
+  }
+}
+
+export const DATABASE_PROMPT = `Data:
+
+- Data only this person needs on this device (settings, a personal to-do list) can live in the browser (localStorage), with no backend.
+- Data that should be shared, or kept across devices (anything several people use, posts, sign-ups, scores, an inventory), goes in the app's database through worker.js.
+- The database is SQLite. In worker.js: \`const rows = await env.DB.query("SELECT * FROM todos WHERE done = ?", 0)\` returns an array of row objects; \`const { changes } = await env.DB.run("INSERT INTO todos (title) VALUES (?)", title)\` changes data. Always pass values as ? parameters, never by building SQL strings.
+- Create tables with the database tool before the worker uses them, and check them there too (call it without sql to see every table). Keep each table's CREATE TABLE IF NOT EXISTS at the top of worker.js's fetch as well, so the app still works on an empty database.
+- Data in the database is real: never drop a table or delete rows the person didn't ask to remove. Change tables with ALTER TABLE.`
+
+export const databaseTool = (env: Env, projectId: string) =>
+  defineTool({
+    name: "database",
+    description:
+      "Run SQL (SQLite) on the app's database, the one worker.js reaches as env.DB. Use it to create or change tables and to check data. Without sql, lists the tables with their columns and row counts.",
+    parameters: obj(
+      {
+        sql: opt(str({ description: "One SQL statement. Use ? for values." })),
+        params: opt(arr(union([str(), num(), nul()]), { description: "Values for the ?s, in order." })),
+      },
+      { open: true },
+    ),
+    execute: async ({ sql, params }) => {
+      const db = appData(env, projectId)
+
+      if (sql === undefined) {
+        const tables = await db.schema()
+        const text =
+          tables.length === 0
+            ? "The database has no tables yet."
+            : tables.map((table) => `${table.sql};  -- ${table.rows} rows`).join("\n")
+
+        return { output: [{ type: "text", text }] }
+      }
+
+      const { rows, changes } = await db.query(sql, params ?? [])
+      const shown = rows.slice(0, 50)
+      const text =
+        rows.length === 0
+          ? `OK. ${changes} rows changed.`
+          : `${JSON.stringify(shown, null, 1)}${rows.length > shown.length ? `\n(${rows.length - shown.length} more rows)` : ""}`
+
+      return { output: [{ type: "text", text }] }
+    },
+  })
