@@ -12,16 +12,14 @@ export const Route = createRootRoute({
     ],
     links: [
       { rel: "stylesheet", href: appCss },
-      { rel: "icon", href: FAVICON },
+      { rel: "manifest", href: "/manifest.webmanifest" },
+      { rel: "icon", href: "/icon.svg", type: "image/svg+xml" },
+      // iOS takes its home-screen icon from here, not from the manifest.
+      { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
     ],
   }),
   shellComponent: Shell,
 })
-
-// A cross-stitch on a yellow dot.
-const FAVICON = `data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="oklch(89% 0.17 96)"/><path d="M10 10l12 12M22 10L10 22" fill="none" stroke="oklch(19% 0 0)" stroke-width="4.5" stroke-linecap="round"/></svg>',
-)}`
 
 function Shell({ children }: { children: ReactNode }) {
   return (
