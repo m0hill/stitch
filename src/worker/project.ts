@@ -23,6 +23,7 @@ import { credentials } from "./auth"
 import { ChatHistory } from "./chat"
 import { preview } from "./preview"
 import { SYSTEM_PROMPT } from "./prompt"
+import { skillsSection, skillTools } from "./skills"
 import { AppBuilder } from "./build"
 import { TEMPLATE } from "./template"
 import { buildCheck, builderTools } from "./tools"
@@ -92,9 +93,9 @@ export class ProjectDO extends DurableObject<Env> {
       registry.install(
         defineExtension({
           name: "builder",
-          tools: builderTools(fs, this.env, this.#id),
+          tools: [...builderTools(fs, this.env, this.#id), ...skillTools()],
           hooks: [buildCheck(await this.#builder)],
-          sections: [section("preamble", () => SYSTEM_PROMPT, { tag: false })],
+          sections: [section("preamble", () => SYSTEM_PROMPT, { tag: false }), skillsSection],
         }),
       )
 

@@ -22,6 +22,7 @@ One Worker serves everything. `src/server.ts` is its entry: it sends `/api/proje
 | `src/worker/appdb.ts` | Each app's database: SQLite in its own Durable Object (`AppDataDO`), so an app never reaches the project's files or chat. The app's server gets it as `env.DB` (`query` and `run`) through the `AppDatabase` entrypoint; the agent uses the same database through the `database` tool defined here. |
 | `src/worker/auth.ts` | `AuthDO`, the one copy of the ChatGPT login. Every project asks it for credentials, so token refreshes never race. |
 | `src/worker/prompt.ts` | What the agent is told, from the sections above. |
+| `src/worker/skills.ts`, `src/worker/skills/` | Skills: instructions for particular kinds of work, each a `SKILL.md` (format in `skills/README.md`). The prompt lists them and a `skill` tool loads one. There are none yet, so the agent sees neither. |
 
 The preview serves the built page and `public/` files; requests that match none go to the app's server, loaded as a [Dynamic Worker](https://developers.cloudflare.com/dynamic-workers/) through the `LOADER` binding. Its only binding is `env.DB`; it has no internet. The page reports its errors to the builder window, which offers to ask the builder for a fix.
 
