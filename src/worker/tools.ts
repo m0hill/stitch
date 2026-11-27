@@ -4,6 +4,7 @@ import { obj } from "@earendil-works/pi-schema"
 import { databaseTool, type AppDataDO } from "./app/database"
 import { APP_ROOT, type SqliteFs } from "./vfs"
 
+const readTool = createReadTool()
 const writeTool = createWriteTool()
 const editTool = createEditTool()
 
@@ -12,8 +13,11 @@ export const FILE_CHANGING_TOOLS: ReadonlySet<string> = new Set([writeTool.name,
 
 export const LIST_FILES = "list_files"
 
+/** The builder's tools by what they do, for the chat to say (steps.ts). */
+export const FILE_TOOLS = { read: readTool.name, write: writeTool.name, edit: editTool.name, list: LIST_FILES } as const
+
 export const builderTools = (fs: SqliteFs, database: DurableObjectStub<AppDataDO>): ToolRegistration[] => [
-  createReadTool(),
+  readTool,
   writeTool,
   editTool,
   listFilesTool(fs),

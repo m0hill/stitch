@@ -69,6 +69,8 @@ export const appBindings = (ctx: DurableObjectState, projectId: string) => ({
 
 export type AppBindings = ReturnType<typeof appBindings>
 
+export const DATABASE_TOOL = "database"
+
 export const DATABASE_PROMPT = `Data:
 
 - Whatever the person keeps goes in the app's database, through src/server.ts: a to-do list, notes, posts, sign-ups, scores, an inventory. People expect it on every device they open the app on, and the browser loses it.
@@ -80,7 +82,7 @@ export const DATABASE_PROMPT = `Data:
 
 export const databaseTool = (db: DurableObjectStub<AppDataDO>) =>
   defineTool({
-    name: "database",
+    name: DATABASE_TOOL,
     description:
       "Run SQL (SQLite) on the app's database, the one src/server.ts reaches as c.env.DB. Use it to create or change tables and to check data. Without sql, lists the tables with their columns and row counts.",
     parameters: obj(

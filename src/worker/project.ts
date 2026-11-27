@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
-import { createModels } from "@earendil-works/pi-ai/models"
+import { createModels, type Models } from "@earendil-works/pi-ai/models"
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai"
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai"
 import {
@@ -38,7 +38,7 @@ const MODEL = { provider: "openai", modelId: "gpt-6-luna" } satisfies ModelRef
 const context = BACKGROUND_CONTEXT
 const HEARTBEAT_MS = 60_000
 
-type Agent = { harness: Harness; root: Conversation }
+type Agent = { harness: Harness; root: Conversation; models: Models }
 
 export class ProjectDO extends DurableObject<Env> {
   readonly #id: string
@@ -50,7 +50,7 @@ export class ProjectDO extends DurableObject<Env> {
   readonly #title: Promise<{ value: string }>
   #agent: Promise<Agent> | undefined
   #watching: Promise<ConversationWatch> | undefined
-  #lastState = ""
+  #last: ServerMessage | undefined
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
@@ -123,7 +123,7 @@ export class ProjectDO extends DurableObject<Env> {
       await this.#arm(harness.wake())
       harness.resume()
 
-      return { harness, root }
+      return { harness, root, models }
     })
 
     return this.#agent
@@ -217,15 +217,18 @@ export class ProjectDO extends DurableObject<Env> {
 
     if (message === undefined) return
 
-    await this.#work(async ({ root }) => {
+    await this.#work(async ({ root, models }) => {
       if (message.type === "stop") await root.abort(context)
 
       if (message.type === "prompt") {
         const title = await this.#title
 
-        if (title.value === "") {
+        // The first line names the project at once; a better name replaces it when it comes.
+        if (title.value === "" && message.text.trim() !== "") {
           title.value = titleFrom(message.text)
           await this.#db.run("INSERT INTO project_title (title) VALUES (?)", title.value)
+          // Failing leaves the first line as the name.
+          void this.#nameProject(models, message.text).catch(console.error)
         }
 
         await root.submit(
@@ -319,19 +322,43 @@ export class ProjectDO extends DurableObject<Env> {
   // Files change only through the agent's tools, each of which also changes the conversation, so
   // every file change reaches the browsers here.
   async #render(history: ChatHistory, view: ConversationView): Promise<void> {
-    const message: ServerMessage = {
+    this.#last = {
       title: (await this.#title).value,
       chat: await history.state(view, context),
       version: await (await this.#fs).version(),
     }
+  }
 
-    this.#lastState = JSON.stringify(message)
+  async #nameProject(models: Models, prompt: string): Promise<void> {
+    const model = models.getModel(MODEL.provider, MODEL.modelId)
+
+    if (model === undefined) throw new Error(`No model ${MODEL.modelId}`)
+
+    const reply = await models.completeSimple(model, {
+      systemPrompt: TITLE_PROMPT,
+      messages: [{ role: "user", content: prompt, timestamp: Date.now() }],
+    })
+
+    const name = reply.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("").trim().replace(/^["']|["'.]$/g, "")
+
+    if (reply.stopReason === "error" || name === "" || name.length > 60) return
+    const title = await this.#title
+    title.value = name
+    await this.#db.run("UPDATE project_title SET title = ?", name)
+
+    if (this.#last !== undefined) {
+      this.#last = { ...this.#last, title: name }
+      this.#send(this.ctx.getWebSockets())
+    }
   }
 
   #send(sockets: WebSocket[]): void {
+    if (this.#last === undefined) return
+    const text = JSON.stringify(this.#last)
+
     for (const socket of sockets) {
       try {
-        socket.send(this.#lastState)
+        socket.send(text)
       } catch {
         // Closing: its close event cleans up.
       }
@@ -342,6 +369,9 @@ export class ProjectDO extends DurableObject<Env> {
     for (const socket of this.ctx.getWebSockets()) socket.close(1012, "Restarting")
   }
 }
+
+const TITLE_PROMPT =
+  "Name the app this person wants built, in 2 to 4 plain words, like a project title: \"Morning habit tracker\", \"Bakery website\". Sentence case, no quotes, no full stop. Reply with the name only."
 
 function titleFrom(prompt: string): string {
   const line = prompt.trim().split("\n")[0] ?? ""

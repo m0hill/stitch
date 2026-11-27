@@ -11,18 +11,29 @@ import {
   type JsonObject,
 } from "@earendil-works/pi-durable"
 import type { Context } from "@earendil-works/chord/context"
-import type { ChatItem, ChatState } from "../protocol"
+import type { ImageContent, TextContent, ThinkingContent, ToolCall } from "@earendil-works/pi-ai"
+import type { ChatItem, ChatState, Step } from "../protocol"
+import { stepOf } from "./steps"
 
-// A message's content as stored or streamed: plain text, or parts (text, images, …).
-type Content = string | { readonly type: string; readonly text?: string }[]
+// A message's content as stored or streamed: plain text, or parts (text, images, tool calls, …).
+type Content = string | (TextContent | ImageContent | ThinkingContent | ToolCall)[]
 
 const textOf = (content: Content) =>
   Array.isArray(content)
-    ? content.flatMap((part) => (part.type === "text" && part.text !== undefined ? [part.text] : [])).join("").trim()
+    ? content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("").trim()
     : content
 
 // What the person wrote: their message's first part. Later parts are images and the notes that go
 // with them (ProjectDO.#content).
+const stepsOf = (content: Content): Step[] =>
+  Array.isArray(content)
+    ? content.flatMap((part) => {
+        const step = part.type === "toolCall" ? stepOf(part.name, part.arguments) : undefined
+
+        return step === undefined ? [] : [step]
+      })
+    : []
+
 const said = (content: Content) => (Array.isArray(content) ? textOf(content.slice(0, 1)) : content)
 
 const viewDoc = <T extends JsonObject>(view: ConversationView, token: ConversationDocToken<T>): T | undefined =>
@@ -57,6 +68,7 @@ export class ChatHistory {
     const busy = live?.run !== undefined
     const partial = live?.generation?.message
     const streamed = partial === undefined ? "" : textOf(partial.content)
+    const streaming = partial === undefined ? [] : stepsOf(partial.content)
     const failure = busy ? undefined : live?.runFailure
     // Notes sent while the builder works wait here until it can take them in.
     const inbox = viewDoc(view, InboxDoc)
@@ -70,7 +82,8 @@ export class ChatHistory {
     return {
       items: [
         ...this.#items,
-        ...(streamed === "" ? [] : [{ kind: "builder", key: "live", text: streamed, images: 0 } satisfies ChatItem]),
+        ...(streamed === "" ? [] : [{ kind: "builder", key: "live", text: streamed } satisfies ChatItem]),
+        ...(streaming.length === 0 ? [] : [{ kind: "steps", key: "live:steps", steps: streaming } satisfies ChatItem]),
         ...queued,
       ],
       busy,
@@ -102,8 +115,12 @@ export class ChatHistory {
       // A failed attempt is saved before its retry, which then says it all again.
       const failed = message.role === "assistant" && message.stopReason === "error"
 
-      if (AssistantEntry.is(entry) && text !== "" && !failed) {
-        this.#items.push({ kind: "builder", key: String(entry.id), text, images: 0 })
+      if (AssistantEntry.is(entry) && !failed) {
+        const steps = stepsOf(message.content)
+
+        if (text !== "") this.#items.push({ kind: "builder", key: String(entry.id), text })
+
+        if (steps.length > 0) this.#items.push({ kind: "steps", key: `${entry.id}:steps`, steps })
       }
     }
   }

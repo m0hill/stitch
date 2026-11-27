@@ -24,6 +24,8 @@ function parseSkill(path: string, text: string): Skill {
   return { name, description, body }
 }
 
+export const SKILL_TOOL = "skill"
+
 export const skillsSection = section("skills", () =>
   SKILLS.length === 0
     ? undefined
@@ -35,7 +37,7 @@ export const skillTools = (): ToolRegistration[] =>
     ? []
     : [
         defineTool({
-          name: "skill",
+          name: SKILL_TOOL,
           description: "Load a skill's instructions by name.",
           parameters: obj({ name: oneOf(SKILLS.map((skill) => skill.name)) }, { open: true }),
           execute: async ({ name }) => {

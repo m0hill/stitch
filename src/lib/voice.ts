@@ -5,7 +5,7 @@ import type { CSSProperties } from "react"
 // colors its card, its buttons, and the builder's side of its chat.
 
 /** The riso inks in styles.css (`--color-riso-*`). */
-const INKS = ["pink", "orange", "yellow", "green"] as const
+export const INKS = ["pink", "orange", "yellow", "green"] as const
 
 export type Ink = (typeof INKS)[number]
 

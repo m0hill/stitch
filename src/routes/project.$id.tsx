@@ -87,18 +87,7 @@ function Builder() {
             <Link to="/" aria-label="All apps" title="All apps" className={`${iconButtonClass()} -ml-1.5`}>
               <ArrowLeft className="size-5" />
             </Link>
-            <div className="flex min-w-0 flex-col gap-1">
-              <h1 className="voice truncate text-xl leading-none tracking-tight">{title || "New app"}</h1>
-              <p className={`label leading-none ${state.chat.busy ? "text-ink-text" : "text-subtle"}`}>
-                {!state.connected ? (
-                  <span className="writing-dots">Connecting</span>
-                ) : state.chat.busy ? (
-                  <span className="writing-dots">Building</span>
-                ) : (
-                  "Ready"
-                )}
-              </p>
-            </div>
+            <h1 className="voice truncate text-xl leading-none tracking-tight">{title || "New app"}</h1>
           </div>
 
           <div className="md:hidden">

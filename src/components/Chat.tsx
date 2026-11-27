@@ -1,10 +1,60 @@
 import { Markdown } from "@pierre/words/react"
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { paths, type ChatItem, type ChatState } from "../protocol"
+import { ChevronRight } from "lucide-react"
+import { INKS, inkStyle } from "../lib/voice"
+import { paths, type ChatItem, type ChatState, type Step } from "../protocol"
 import { Composer, EMPTY_DRAFT, type Draft } from "./Composer"
 import { buttonClass } from "./ui"
 
-// What the builder is up to, in words for someone who doesn't care which file it touched.
+// The builder's steps in words: `doing` names the file it's on, `done` the files it was on (labels
+// as they're to be shown, a name or a full path).
+const ACTIONS: Record<Step["action"], { doing: (target: string) => string; done: (labels: string[]) => string }> = {
+  look: {
+    doing: (target) => (target === "" ? "Looking around" : `Looking at ${name(target)}`),
+    done: (labels) => (labels.length === 0 ? "Looked around" : `Looked at ${files(labels)}`),
+  },
+  write: { doing: (target) => `Writing ${name(target) || "a file"}`, done: (labels) => `Wrote ${files(labels)}` },
+  change: { doing: (target) => `Changing ${name(target) || "a file"}`, done: (labels) => `Changed ${files(labels)}` },
+  data: { doing: () => "Working on the data", done: () => "Worked on the data" },
+  learn: { doing: (target) => `Reading up on ${target}`, done: (labels) => `Read up on ${labels.join(", ")}` },
+}
+
+const name = (path: string) => path.slice(path.lastIndexOf("/") + 1)
+const files = (labels: string[]) => (labels.length === 1 ? (labels[0] ?? "") : `${labels.length} files`)
+
+/** What a run of steps came to, by action in the order each first happened. */
+function summary(steps: Step[]): string {
+  const targets = new Map<Step["action"], Set<string>>()
+
+  for (const step of steps) {
+    const seen = targets.get(step.action) ?? new Set()
+
+    if (step.target !== "") seen.add(step.target)
+    targets.set(step.action, seen)
+  }
+
+  return [...targets].map(([action, seen]) => ACTIONS[action].done([...seen].map(name))).join(" · ")
+}
+
+function Steps({ steps }: { steps: Step[] }) {
+  return (
+    <details className="group animate-rise text-[14px] text-subtle">
+      <summary className="flex cursor-pointer list-none items-start gap-1.5 hover:text-muted">
+        <ChevronRight className="mt-[3px] size-3.5 shrink-0 transition-transform group-open:rotate-90" />
+        {summary(steps)}
+      </summary>
+      <ul className="mt-1 ml-[5px] flex flex-col gap-0.5 border-l border-border pl-3.5">
+        {steps.map((step, index) => (
+          <li key={index} className="break-all">
+            {ACTIONS[step.action].done(step.target === "" ? [] : [step.target])}
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
+// What the builder is up to while it thinks, in words for someone who doesn't care how.
 const DOING = [
   "Stitching",
   "Tinkering",
@@ -28,7 +78,8 @@ const DOING = [
   "Daydreaming",
 ]
 
-function Working({ retrying }: { retrying: boolean }) {
+/** Says what the builder is doing: the step it's taking, or a passing word while it thinks. */
+function Working({ retrying, step }: { retrying: boolean; step: Step | undefined }) {
   const [index, setIndex] = useState(() => Math.floor(Math.random() * DOING.length))
 
   useEffect(() => {
@@ -37,17 +88,23 @@ function Working({ retrying }: { retrying: boolean }) {
     return () => clearInterval(timer)
   }, [])
 
+  const words = retrying ? "Lost the thread, trying again" : step === undefined ? DOING[index] : ACTIONS[step.action].doing(step.target)
+
   return (
-    <p className="flex items-center gap-2.5 text-ink-text">
-      <span className="size-2 shrink-0 animate-pulse rounded-full bg-ink" />
-      <span key={retrying ? "retrying" : index} className="writing-dots animate-rise font-medium">
-        {retrying ? "Lost the thread, trying again" : DOING[index]}
+    <p style={inkStyle(INKS[index % INKS.length] ?? "orange")} className="flex items-center gap-2.5 text-ink-text transition-colors duration-500">
+      <span className="size-2 shrink-0 animate-pulse rounded-full bg-ink transition-colors duration-500" />
+      <span key={words} className="writing-dots animate-rise font-medium">
+        {words}
       </span>
     </p>
   )
 }
 
-type Turn = { speaker: "you"; item: ChatItem } | { speaker: "builder"; key: string; items: ChatItem[] }
+type Said = Extract<ChatItem, { kind: "user" }>
+
+type Done = Exclude<ChatItem, Said>
+
+type Turn = { speaker: "you"; item: Said } | { speaker: "builder"; key: string; items: Done[] }
 
 function turns(items: ChatItem[]): Turn[] {
   const result: Turn[] = []
@@ -63,15 +120,29 @@ function turns(items: ChatItem[]): Turn[] {
   return result
 }
 
-function BuilderTurn({ items, children }: { items: ChatItem[]; children?: ReactNode }) {
+// The builder's words, with the steps between them gathered into one line each.
+function BuilderTurn({ items, children }: { items: Done[]; children?: ReactNode }) {
+  const blocks: ({ kind: "builder"; key: string; text: string } | { kind: "steps"; key: string; steps: Step[] })[] = []
+
+  for (const item of items) {
+    const last = blocks.at(-1)
+
+    if (item.kind === "steps" && last?.kind === "steps") last.steps = [...last.steps, ...item.steps]
+    else blocks.push(item)
+  }
+
   return (
     <div className="voice-text flex min-w-0 animate-rise flex-col gap-2">
       <p className="voice text-lg leading-none text-ink-text">Builder</p>
-      {items.map((item) => (
-        <Markdown key={item.key} className="reply" isAnimating={item.key === "live"}>
-          {item.text}
-        </Markdown>
-      ))}
+      {blocks.map((block) =>
+        block.kind === "steps" ? (
+          <Steps key={block.key} steps={block.steps} />
+        ) : (
+          <Markdown key={block.key} className="reply" isAnimating={block.key === "live"}>
+            {block.text}
+          </Markdown>
+        ),
+      )}
       {children}
     </div>
   )
@@ -99,9 +170,11 @@ export function Chat({ projectId, chat, connected, onPrompt, onStop, onContinue 
     if (element !== null && pinned.current) element.scrollTop = element.scrollHeight
   }, [chat])
 
-  const all = turns(chat.items)
+  // The step being taken goes in the working line, not with the steps taken.
+  const live = chat.items.find((item) => item.key === "live:steps")
+  const all = turns(chat.items.filter((item) => item !== live))
   const last = all.at(-1)
-  const working = chat.busy && <Working retrying={chat.retrying} />
+  const working = chat.busy && <Working retrying={chat.retrying} step={live?.kind === "steps" ? live.steps.at(-1) : undefined} />
   const empty = chat.items.length === 0 && !chat.busy
   const done = !chat.busy && chat.ended === undefined && chat.items.at(-1)?.kind === "builder"
 

@@ -111,13 +111,20 @@ const ClientMessageSchema = union([
 
 export type ClientMessage = Static<typeof ClientMessageSchema>
 
-const ChatItemSchema = obj({
-  kind: oneOf(["user", "builder"]),
-  key: str(),
-  text: str(),
-  /** How many images the person attached; paths.image fetches each, by the entry's key. */
-  images: num(),
-})
+/**
+ * Something the builder did, in the words the chat shows: which file it looked at, wrote or
+ * changed, or that it worked on the app's data or read up on a skill (`target` its name).
+ */
+const StepSchema = obj({ action: oneOf(["look", "write", "change", "data", "learn"]), target: str() })
+
+export type Step = Static<typeof StepSchema>
+
+const ChatItemSchema = union([
+  /** `images` counts the images attached; paths.image fetches each, by the entry's key. */
+  obj({ kind: lit("user"), key: str(), text: str(), images: num() }),
+  obj({ kind: lit("builder"), key: str(), text: str() }),
+  obj({ kind: lit("steps"), key: str(), steps: arr(StepSchema) }),
+])
 
 export type ChatItem = Static<typeof ChatItemSchema>
 
