@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { arr, compile, str } from "@earendil-works/pi-schema"
-import { parseServerMessage, paths, type ChatState, type ClientMessage } from "../protocol"
+import { newProjectId, parseServerMessage, paths, type ChatState, type ClientMessage, type Attachment } from "../protocol"
 
 type ProjectState = { connected: boolean; title: string; chat: ChatState; version: string }
 
@@ -11,12 +11,31 @@ const INITIAL: ProjectState = {
   version: "",
 }
 
+// The first message of a project started on the home page, waiting for the builder page to send
+// it. Kept in memory, so reloading the builder doesn't send it again.
+const firstMessages = new Map<string, ClientMessage>()
+
+/** Makes a project whose first message is `text`, for the builder page to open. */
+export function startProject(text: string, images: Attachment[]): string {
+  const id = newProjectId()
+  firstMessages.set(id, { type: "prompt", text, images })
+
+  return id
+}
+
 export function useProject(id: string) {
   const [state, setState] = useState<ProjectState>(INITIAL)
   const socket = useRef<WebSocket | null>(null)
   const queue = useRef<string[]>([])
 
   useEffect(() => {
+    const first = firstMessages.get(id)
+
+    if (first !== undefined) {
+      firstMessages.delete(id)
+      queue.current.push(JSON.stringify(first))
+    }
+
     let closed = false
     let attempt = 0
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -67,7 +86,7 @@ export function useProject(id: string) {
 
   return {
     state,
-    prompt: useCallback((text: string) => send({ type: "prompt", text }), [send]),
+    prompt: useCallback((text: string, images: Attachment[]) => send({ type: "prompt", text, images }), [send]),
     stop: useCallback(() => send({ type: "stop" }), [send]),
     continueRun: useCallback(() => send({ type: "continue" }), [send]),
   }

@@ -1,11 +1,12 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
 import { X } from "lucide-react"
 import { useState, useSyncExternalStore } from "react"
-import { Composer } from "../components/Composer"
+import { Composer, EMPTY_DRAFT, type Draft } from "../components/Composer"
 import { Wordmark } from "../components/Logo"
 import { ThemeToggle } from "../components/Theme"
 import { iconButtonClass } from "../components/ui"
-import { newProjectId, paths } from "../protocol"
+import { startProject } from "../lib/project"
+import { paths } from "../protocol"
 import { removeRecent, timeAgo, useRecents } from "../lib/recents"
 import { inkStyle, voiceStyle } from "../lib/voice"
 
@@ -58,12 +59,11 @@ const number = (index: number) => String(index + 1).padStart(2, "0")
 function Home() {
   const navigate = useNavigate()
   const recents = useRecents()
-  const [draft, setDraft] = useState("")
+  const [draft, setDraft] = useState(EMPTY_DRAFT)
   const hello = useGreeting().split(" ")
 
-  const start = (prompt: string) => {
-    const id = newProjectId()
-    void navigate({ to: "/project/$id", params: { id }, search: { q: prompt } })
+  const start = ({ text, images }: Draft) => {
+    void navigate({ to: "/project/$id", params: { id: startProject(text, images) } })
   }
 
   return (
@@ -104,7 +104,7 @@ function Home() {
             <Composer
               size="large"
               autoFocus
-              value={draft}
+              draft={draft}
               onChange={setDraft}
               placeholder="Describe an app in plain words: a to-do list that sorts tasks by how urgent they are…"
               onSubmit={start}
@@ -115,7 +115,7 @@ function Home() {
                 <button
                   key={idea.label}
                   type="button"
-                  onClick={() => setDraft(idea.prompt)}
+                  onClick={() => setDraft({ ...draft, text: idea.prompt })}
                   className="link cursor-pointer py-1 text-[15px] font-medium"
                 >
                   {idea.label}

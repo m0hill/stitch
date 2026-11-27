@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
 import { createModels } from "@earendil-works/pi-ai/models"
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai"
+import type { ImageContent, TextContent } from "@earendil-works/pi-ai"
 import {
   configure,
   ConversationBusy,
@@ -12,12 +13,13 @@ import {
   type Conversation,
   type ConversationView,
   type ConversationWatch,
+  type EntryId,
   type ModelRef,
   type Wake,
 } from "@earendil-works/pi-durable"
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite"
 import { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
-import { parseClientMessage, type ServerMessage } from "../protocol"
+import { parseClientMessage, type Attachment, type ServerMessage } from "../protocol"
 import { appBindings, appDatabase } from "./app/database"
 import { credentials } from "./auth"
 import { ChatHistory } from "./chat"
@@ -26,6 +28,7 @@ import { SYSTEM_PROMPT } from "./prompt"
 import { skillsSection, skillTools } from "./skills"
 import { AppBuilder } from "./app/build"
 import { buildCheck } from "./app/check"
+import { saveAttachments } from "./app/images"
 import { TEMPLATE } from "./app/template"
 import { builderTools } from "./tools"
 import { APP_ROOT, SqliteFs } from "./vfs"
@@ -181,10 +184,19 @@ export class ProjectDO extends DurableObject<Env> {
     return (await (await this.#fs).appFiles()).map((file) => file.path)
   }
 
-  async file(path: string): Promise<string | undefined> {
-    const data = await (await this.#fs).appFile(path)
+  /** An image the person attached, as ChatHistory links it (paths.image). */
+  async image(entry: number, index: number): Promise<{ mimeType: string; data: string } | undefined> {
+    const { root } = await this.#open()
+    // SAFETY: entry ids are numbers; one that names no entry finds nothing.
+    const id = entry as EntryId
+    const page = await root.entries({ minEntryId: id, maxEntryId: id }, 1, undefined, context)
+    const content = page.items[0]?.model?.[0]?.content
 
-    return data === undefined ? undefined : new TextDecoder().decode(data)
+    return Array.isArray(content) ? content.filter((part) => part.type === "image")[index] : undefined
+  }
+
+  async file(path: string): Promise<Uint8Array | undefined> {
+    return await (await this.#fs).appFile(path)
   }
 
   async preview(request: Request, path: string): Promise<Response> {
@@ -221,7 +233,7 @@ export class ProjectDO extends DurableObject<Env> {
           // and Stop leaves it for the next run rather than dropping what the person typed.
           {
             type: "input",
-            content: message.text,
+            content: await this.#content(message.text, message.images),
             requestId: crypto.randomUUID(),
             whenBusy: "steer",
             onAbort: "keep",
@@ -239,6 +251,14 @@ export class ProjectDO extends DurableObject<Env> {
         }
       }
     })
+  }
+
+  // What the person said, then what the builder gets of each image they attached. The chat shows
+  // only the first part (chat.ts).
+  async #content(text: string, attachments: Attachment[]): Promise<string | (TextContent | ImageContent)[]> {
+    if (attachments.length === 0) return text
+
+    return [{ type: "text", text }, ...(await saveAttachments(await this.#fs, attachments))]
   }
 
   override async webSocketClose(socket: WebSocket): Promise<void> {

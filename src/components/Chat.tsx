@@ -1,7 +1,7 @@
 import { Markdown } from "@pierre/words/react"
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import type { ChatItem, ChatState } from "../protocol"
-import { Composer } from "./Composer"
+import { paths, type ChatItem, type ChatState } from "../protocol"
+import { Composer, EMPTY_DRAFT, type Draft } from "./Composer"
 import { buttonClass } from "./ui"
 
 // What the builder is up to, in words for someone who doesn't care which file it touched.
@@ -80,17 +80,18 @@ function BuilderTurn({ items, children }: { items: ChatItem[]; children?: ReactN
 const SUGGESTIONS = ["Make it more playful", "Add a dark mode", "Make it nicer on phones"]
 
 type Props = {
+  projectId: string
   chat: ChatState
   connected: boolean
-  onPrompt: (text: string) => void
+  onPrompt: (draft: Draft) => void
   onStop: () => void
   onContinue: () => void
 }
 
-export function Chat({ chat, connected, onPrompt, onStop, onContinue }: Props) {
+export function Chat({ projectId, chat, connected, onPrompt, onStop, onContinue }: Props) {
   const scroller = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
-  const [draft, setDraft] = useState("")
+  const [draft, setDraft] = useState(EMPTY_DRAFT)
 
   useEffect(() => {
     const element = scroller.current
@@ -124,10 +125,21 @@ export function Chat({ chat, connected, onPrompt, onStop, onContinue }: Props) {
           <div className="mx-auto flex max-w-2xl flex-col gap-4 text-[16px] leading-relaxed">
             {all.map((turn) =>
               turn.speaker === "you" ? (
-                <p key={turn.item.key} className="animate-rise whitespace-pre-wrap break-words text-muted">
-                  <span className="mr-2 font-bold text-foreground">You</span>
-                  {turn.item.text}
-                </p>
+                <div key={turn.item.key} className="flex animate-rise flex-col gap-2">
+                  <p className="whitespace-pre-wrap break-words text-muted">
+                    <span className="mr-2 font-bold text-foreground">You</span>
+                    {turn.item.text}
+                  </p>
+                  {turn.item.images > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {Array.from({ length: turn.item.images }, (_, index) => paths.image(projectId, Number(turn.item.key), index)).map((src) => (
+                        <a key={src} href={src} target="_blank" rel="noreferrer">
+                          <img src={src} alt="An image you added" loading="lazy" className="h-24 rounded-xl border border-border object-cover" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
               ) : (
                 <BuilderTurn key={turn.key} items={turn.items}>
                   {turn === last && working}
@@ -160,7 +172,7 @@ export function Chat({ chat, connected, onPrompt, onStop, onContinue }: Props) {
                   <button
                     key={suggestion}
                     type="button"
-                    onClick={() => onPrompt(suggestion)}
+                    onClick={() => onPrompt({ text: suggestion, images: [] })}
                     className={`${buttonClass("outline")} rounded-full font-medium`}
                   >
                     {suggestion}
@@ -175,7 +187,7 @@ export function Chat({ chat, connected, onPrompt, onStop, onContinue }: Props) {
       <div className="px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-4">
         <div className="mx-auto max-w-2xl">
           <Composer
-            value={draft}
+            draft={draft}
             onChange={setDraft}
             placeholder={chat.busy ? "Add a note while it works…" : "Ask for a change…"}
             busy={chat.busy}

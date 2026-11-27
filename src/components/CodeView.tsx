@@ -3,6 +3,7 @@ import { FileTree, useFileTree } from "@pierre/trees/react"
 import { ChevronDown } from "lucide-react"
 import { useEffect, useState, type CSSProperties } from "react"
 import { listFiles, readFile } from "../lib/project"
+import { imageType, paths } from "../protocol"
 import { APP_LAYOUT } from "../worker/app/layout"
 import { useTheme } from "./Theme"
 
@@ -57,7 +58,7 @@ export function CodeView({ id, version }: { id: string; version: string }) {
   const shown = files.includes(selected) ? selected : files[0]
 
   useEffect(() => {
-    if (shown === undefined) return
+    if (shown === undefined || imageType(shown) !== undefined) return
     let current = true
     void readFile(id, shown).then((content) => current && setText(content))
 
@@ -89,7 +90,11 @@ export function CodeView({ id, version }: { id: string; version: string }) {
         <FileTree model={model} style={TREE_COLORS} className="size-full" />
       </div>
       <div className={`scrollbar-thin min-h-0 min-w-0 flex-1 overflow-auto ${browsing ? "max-sm:hidden" : ""}`}>
-        {shown !== undefined && text !== undefined && (
+        {shown !== undefined && imageType(shown) !== undefined ? (
+          <div className="grid min-h-full place-items-center p-6">
+            <img src={`${paths.file(id, shown)}&v=${version}`} alt={shown} className="max-h-full max-w-full" />
+          </div>
+        ) : shown !== undefined && text !== undefined && (
           <File
             file={{ name: shown, contents: text }}
             options={{

@@ -1,4 +1,4 @@
-import { arr, bool, compile, lit, obj, oneOf, opt, str, union, type Static, type Validator } from "@earendil-works/pi-schema"
+import { arr, bool, compile, lit, num, obj, oneOf, opt, str, union, type Static, type Validator } from "@earendil-works/pi-schema"
 
 // What the browser and the Worker say to each other: the project URLs, and the messages over a
 // project's WebSocket.
@@ -15,6 +15,8 @@ export const paths = {
   socket: (id: string) => `/api/projects/${id}/ws`,
   files: (id: string) => `/api/projects/${id}/files`,
   file: (id: string, path: string) => `/api/projects/${id}/file?path=${encodeURIComponent(path)}`,
+  /** The `index`th image the person attached to chat entry `entry`. */
+  image: (id: string, entry: number, index: number) => `/api/projects/${id}/image?entry=${entry}&index=${index}`,
   /** The app, served as it runs; its own paths go after it. */
   preview: (id: string) => `/p/${id}/`,
 }
@@ -22,6 +24,7 @@ export const paths = {
 export type Route =
   | { kind: "socket" | "files" | "unknown"; id: string }
   | { kind: "file"; id: string; path: string }
+  | { kind: "image"; id: string; entry: number; index: number }
   /** `path` is undefined for "/p/<id>", which lacks the slash apps' relative links need. */
   | { kind: "preview"; id: string; path: string | undefined }
   | { kind: "invalid"; reason: string }
@@ -53,6 +56,15 @@ export function parseRoute(url: URL): Route | undefined {
 
   if (route === "file") return { kind: "file", id, path: url.searchParams.get("path") ?? "" }
 
+  if (route === "image") {
+    const entry = Number(url.searchParams.get("entry"))
+    const index = Number(url.searchParams.get("index"))
+
+    return Number.isSafeInteger(entry) && Number.isSafeInteger(index)
+      ? { kind: "image", id, entry, index }
+      : { kind: "invalid", reason: "Bad image" }
+  }
+
   return { kind: "unknown", id }
 }
 
@@ -68,15 +80,44 @@ export const parseAppError = (event: MessageEvent): string | undefined => {
   return appErrors.check(data) ? data.message : undefined
 }
 
+/** Image files an app can hold, by extension. */
+export const IMAGE_TYPES = { png: "image/png", jpg: "image/jpeg", webp: "image/webp", gif: "image/gif" } as const
+
+export const imageType = (path: string) => Object.entries(IMAGE_TYPES).find(([extension]) => path.endsWith(`.${extension}`))?.[1]
+
+/**
+ * Images the person attaches. Each is saved in the app as `file`, for the app to show, and the
+ * builder looks at `view`, a smaller JPEG. The browser shrinks both to fit: a file stays under the
+ * 2 MB a SQLite row holds, and the views of one message under the 2 MB its chat entry holds.
+ */
+export const IMAGE_LIMITS = { count: 4, file: { bytes: 1_500_000 }, view: { longestEdge: 1600, bytes: 300_000 } } as const
+
+const base64 = (bytes: number) => str({ maxLength: Math.ceil(bytes / 3) * 4 })
+
+const AttachmentSchema = obj({
+  /** The name it had on the person's device; the saved file's name comes from it, shortened. */
+  name: str(),
+  file: obj({ mimeType: oneOf(Object.values(IMAGE_TYPES)), data: base64(IMAGE_LIMITS.file.bytes) }),
+  view: obj({ mimeType: lit("image/jpeg"), data: base64(IMAGE_LIMITS.view.bytes) }),
+})
+
+export type Attachment = Static<typeof AttachmentSchema>
+
 const ClientMessageSchema = union([
-  obj({ type: lit("prompt"), text: str() }),
+  obj({ type: lit("prompt"), text: str(), images: arr(AttachmentSchema, { maxItems: IMAGE_LIMITS.count }) }),
   obj({ type: lit("stop") }),
   obj({ type: lit("continue") }),
 ])
 
 export type ClientMessage = Static<typeof ClientMessageSchema>
 
-const ChatItemSchema = obj({ kind: oneOf(["user", "builder"]), key: str(), text: str() })
+const ChatItemSchema = obj({
+  kind: oneOf(["user", "builder"]),
+  key: str(),
+  text: str(),
+  /** How many images the person attached; paths.image fetches each, by the entry's key. */
+  images: num(),
+})
 
 export type ChatItem = Static<typeof ChatItemSchema>
 

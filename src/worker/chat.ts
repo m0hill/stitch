@@ -13,13 +13,17 @@ import {
 import type { Context } from "@earendil-works/chord/context"
 import type { ChatItem, ChatState } from "../protocol"
 
-// A message's content as stored or streamed: plain text, or parts of which only text is shown.
+// A message's content as stored or streamed: plain text, or parts (text, images, …).
 type Content = string | { readonly type: string; readonly text?: string }[]
 
 const textOf = (content: Content) =>
   Array.isArray(content)
     ? content.flatMap((part) => (part.type === "text" && part.text !== undefined ? [part.text] : [])).join("").trim()
     : content
+
+// What the person wrote: their message's first part. Later parts are images and the notes that go
+// with them (ProjectDO.#content).
+const said = (content: Content) => (Array.isArray(content) ? textOf(content.slice(0, 1)) : content)
 
 const viewDoc = <T extends JsonObject>(view: ConversationView, token: ConversationDocToken<T>): T | undefined =>
   // SAFETY: a view's docs are keyed by kind, and pi-durable keeps each document under its token's kind.
@@ -60,13 +64,13 @@ export class ChatHistory {
     const queued = (inbox?.items ?? []).flatMap((item): ChatItem[] =>
       item.mode === "write"
         ? []
-        : [{ kind: "user", key: `queued:${item.id}`, text: textOf(item.content) }],
+        : [{ kind: "user", key: `queued:${item.id}`, text: said(item.content), images: 0 }],
     )
 
     return {
       items: [
         ...this.#items,
-        ...(streamed === "" ? [] : [{ kind: "builder", key: "live", text: streamed } satisfies ChatItem]),
+        ...(streamed === "" ? [] : [{ kind: "builder", key: "live", text: streamed, images: 0 } satisfies ChatItem]),
         ...queued,
       ],
       busy,
@@ -89,12 +93,17 @@ export class ChatHistory {
       if (message === undefined) continue
       const text = textOf(message.content)
 
-      if (UserEntry.is(entry)) this.#items.push({ kind: "user", key: String(entry.id), text })
+      if (UserEntry.is(entry)) {
+        const images = Array.isArray(message.content) ? message.content.filter((part) => part.type === "image").length : 0
+
+        this.#items.push({ kind: "user", key: String(entry.id), text: said(message.content), images })
+      }
+
       // A failed attempt is saved before its retry, which then says it all again.
       const failed = message.role === "assistant" && message.stopReason === "error"
 
       if (AssistantEntry.is(entry) && text !== "" && !failed) {
-        this.#items.push({ kind: "builder", key: String(entry.id), text })
+        this.#items.push({ kind: "builder", key: String(entry.id), text, images: 0 })
       }
     }
   }

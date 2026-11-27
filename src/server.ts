@@ -1,5 +1,5 @@
 import handler from "@tanstack/react-start/server-entry"
-import { parseRoute, paths } from "./protocol"
+import { imageType, parseRoute, paths } from "./protocol"
 
 export { AppDatabase, AppDataDO } from "./worker/app/database"
 
@@ -27,11 +27,22 @@ export default {
       case "files":
         return Response.json(await project.files())
       case "file": {
-        const text = await project.file(route.path)
+        const data = await project.file(route.path)
 
-        return text === undefined
+        return data === undefined
           ? new Response("Not found", { status: 404 })
-          : new Response(text, { headers: { "Content-Type": "text/plain; charset=utf-8" } })
+          : new Response(new Uint8Array(data), { headers: { "Content-Type": imageType(route.path) ?? "text/plain; charset=utf-8" } })
+      }
+
+      case "image": {
+        const image = await project.image(route.entry, route.index)
+
+        return image === undefined
+          ? new Response("Not found", { status: 404 })
+          : new Response(Uint8Array.from(atob(image.data), (char) => char.charCodeAt(0)), {
+              // An entry never changes, so neither does its image.
+              headers: { "Content-Type": image.mimeType, "Cache-Control": "private, max-age=31536000, immutable" },
+            })
       }
 
       case "unknown":

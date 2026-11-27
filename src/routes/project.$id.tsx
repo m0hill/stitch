@@ -1,6 +1,6 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
+import { createFileRoute, Link } from "@tanstack/react-router"
 import { ArrowLeft, Code2, ExternalLink, Eye, Monitor, RotateCw, Smartphone } from "lucide-react"
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { Chat } from "../components/Chat"
 import { CodeView } from "../components/CodeView"
 import { Preview, type Device } from "../components/Preview"
@@ -9,15 +9,11 @@ import { iconButtonClass } from "../components/ui"
 import { useProject } from "../lib/project"
 import { paths } from "../protocol"
 import { loadRecents, touchRecent } from "../lib/recents"
-import { compile, obj, opt, str } from "@earendil-works/pi-schema"
 import { voiceStyle } from "../lib/voice"
-
-const searches = compile(obj({ q: opt(str()) }, { open: true }))
 
 export const Route = createFileRoute("/project/$id")({
   // Live state comes over a WebSocket, so there is nothing to render on the server.
   ssr: false,
-  validateSearch: (search): { q?: string } => (searches.check(search) && search.q !== undefined ? { q: search.q } : {}),
   component: Builder,
 })
 
@@ -68,23 +64,11 @@ function IconButton({ label, onClick, href, children }: { label: string; onClick
 
 function Builder() {
   const { id } = Route.useParams()
-  const { q } = Route.useSearch()
-  const navigate = useNavigate()
   const { state, prompt, stop, continueRun } = useProject(id)
   const [pane, setPane] = useState<Pane>("preview")
   const [device, setDevice] = useState<Device>("desktop")
   const [reloadKey, setReloadKey] = useState(0)
   const [mobileView, setMobileView] = useState<"chat" | "app">("chat")
-  const sentInitial = useRef(false)
-
-  // The first message comes from the home page; send it once, then drop it from the URL so a
-  // reload doesn't send it again.
-  useEffect(() => {
-    if (q === undefined || sentInitial.current) return
-    sentInitial.current = true
-    prompt(q)
-    void navigate({ to: "/project/$id", params: { id }, search: {}, replace: true })
-  }, [q, id, prompt, navigate])
 
   const remembered = useMemo(() => loadRecents().find((recent) => recent.id === id)?.title, [id])
   const title = state.title || (remembered ?? "")
@@ -95,101 +79,105 @@ function Builder() {
   }, [id, title])
 
   return (
-    <div className="flex h-dvh flex-col" style={voiceStyle(id)}>
-      <header className="flex shrink-0 items-center gap-1 pt-[env(safe-area-inset-top)] pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))] sm:px-4">
-        <div className="flex min-w-0 flex-1 items-center gap-1 py-2.5">
-          <Link to="/" aria-label="All apps" title="All apps" className={`${iconButtonClass()} -ml-1.5`}>
-            <ArrowLeft className="size-5" />
-          </Link>
-          <div className="flex min-w-0 flex-col gap-1">
-            <h1 className="voice truncate text-xl leading-none tracking-tight">{title || "New app"}</h1>
-            <p className={`label leading-none ${state.chat.busy ? "text-ink-text" : "text-subtle"}`}>
-              {!state.connected ? (
-                <span className="writing-dots">Connecting</span>
-              ) : state.chat.busy ? (
-                <span className="writing-dots">Building</span>
-              ) : (
-                "Ready"
-              )}
-            </p>
+    <div className="flex h-dvh flex-col md:flex-row" style={voiceStyle(id)}>
+      {/* On a phone the header spans the screen above chat or app; wider, it heads the chat column. */}
+      <div className="contents md:flex md:min-h-0 md:w-[400px] md:shrink-0 md:flex-col md:border-r md:border-border lg:w-[440px]">
+        <header className="flex shrink-0 items-center gap-1 pt-[env(safe-area-inset-top)] pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))] sm:px-4">
+          <div className="flex min-w-0 flex-1 items-center gap-1 py-2.5">
+            <Link to="/" aria-label="All apps" title="All apps" className={`${iconButtonClass()} -ml-1.5`}>
+              <ArrowLeft className="size-5" />
+            </Link>
+            <div className="flex min-w-0 flex-col gap-1">
+              <h1 className="voice truncate text-xl leading-none tracking-tight">{title || "New app"}</h1>
+              <p className={`label leading-none ${state.chat.busy ? "text-ink-text" : "text-subtle"}`}>
+                {!state.connected ? (
+                  <span className="writing-dots">Connecting</span>
+                ) : state.chat.busy ? (
+                  <span className="writing-dots">Building</span>
+                ) : (
+                  "Ready"
+                )}
+              </p>
+            </div>
           </div>
-        </div>
 
-        <div className="md:hidden">
-          <Segmented
-            value={mobileView}
-            onChange={setMobileView}
-            options={[
-              { value: "chat", label: "Chat" },
-              { value: "app", label: "App" },
-            ]}
-          />
-        </div>
-        <div className="-mr-1.5">
-          <ThemeToggle />
-        </div>
-      </header>
-
-      <div className="flex min-h-0 flex-1">
-        <aside
-          className={`min-h-0 w-full border-border md:flex md:w-[400px] md:border-r lg:w-[440px] ${
-            mobileView === "chat" ? "flex" : "hidden"
-          }`}
-        >
-          <div className="min-h-0 w-full">
-            <Chat chat={state.chat} connected={state.connected} onPrompt={prompt} onStop={stop} onContinue={continueRun} />
-          </div>
-        </aside>
-
-        <main className={`min-h-0 min-w-0 flex-1 flex-col md:flex ${mobileView === "app" ? "flex" : "hidden"}`}>
-          <div className="flex shrink-0 items-center gap-1.5 px-3 py-2.5 sm:px-4">
+          <div className="md:hidden">
             <Segmented
-              value={pane}
-              onChange={setPane}
+              value={mobileView}
+              onChange={setMobileView}
               options={[
-                { value: "preview", label: "Preview", icon: <Eye className="size-4" /> },
-                { value: "code", label: "Code", icon: <Code2 className="size-4" /> },
+                { value: "chat", label: "Chat" },
+                { value: "app", label: "App" },
               ]}
             />
-            <div className="flex-1" />
-            {pane === "preview" && (
-              <>
-                <div className="max-sm:hidden">
-                  <Segmented
-                    value={device}
-                    onChange={setDevice}
-                    options={[
-                      { value: "desktop", label: "Desktop", icon: <Monitor className="size-4" /> },
-                      { value: "phone", label: "Phone", icon: <Smartphone className="size-4" /> },
-                    ]}
-                  />
-                </div>
-                <IconButton label="Reload" onClick={() => setReloadKey((key) => key + 1)}>
-                  <RotateCw className="size-[18px]" />
-                </IconButton>
-              </>
-            )}
-            <IconButton label="Open in a new tab" href={paths.preview(id)}>
-              <ExternalLink className="size-[18px]" />
-            </IconButton>
           </div>
+          <div className="-mr-1.5">
+            <ThemeToggle />
+          </div>
+        </header>
 
-          <div className="min-h-0 flex-1 px-3 pb-3 sm:px-4 sm:pb-4">
-            {pane === "code" ? (
-              <CodeView id={id} version={state.version} />
-            ) : (
-              <Preview
-                id={id}
-                version={state.version}
-                device={device}
-                reloadKey={reloadKey}
-                busy={state.chat.busy}
-                onFix={(error) => prompt(`The app shows this error. Please fix it.\n\n${error}`)}
-              />
-            )}
+        <aside className={`min-h-0 w-full flex-1 md:flex ${mobileView === "chat" ? "flex" : "hidden"}`}>
+          <div className="min-h-0 w-full">
+            <Chat
+              projectId={id}
+              chat={state.chat}
+              connected={state.connected}
+              onPrompt={(draft) => prompt(draft.text, draft.images)}
+              onStop={stop}
+              onContinue={continueRun}
+            />
           </div>
-        </main>
+        </aside>
       </div>
+
+      <main className={`min-h-0 min-w-0 flex-1 flex-col md:flex ${mobileView === "app" ? "flex" : "hidden"}`}>
+        <div className="flex shrink-0 items-center gap-1.5 px-3 py-2.5 sm:px-4">
+          <Segmented
+            value={pane}
+            onChange={setPane}
+            options={[
+              { value: "preview", label: "Preview", icon: <Eye className="size-4" /> },
+              { value: "code", label: "Code", icon: <Code2 className="size-4" /> },
+            ]}
+          />
+          <div className="flex-1" />
+          {pane === "preview" && (
+            <>
+              <div className="max-sm:hidden">
+                <Segmented
+                  value={device}
+                  onChange={setDevice}
+                  options={[
+                    { value: "desktop", label: "Desktop", icon: <Monitor className="size-4" /> },
+                    { value: "phone", label: "Phone", icon: <Smartphone className="size-4" /> },
+                  ]}
+                />
+              </div>
+              <IconButton label="Reload" onClick={() => setReloadKey((key) => key + 1)}>
+                <RotateCw className="size-[18px]" />
+              </IconButton>
+            </>
+          )}
+          <IconButton label="Open in a new tab" href={paths.preview(id)}>
+            <ExternalLink className="size-[18px]" />
+          </IconButton>
+        </div>
+
+        <div className="min-h-0 flex-1 px-3 pb-3 sm:px-4 sm:pb-4">
+          {pane === "code" ? (
+            <CodeView id={id} version={state.version} />
+          ) : (
+            <Preview
+              id={id}
+              version={state.version}
+              device={device}
+              reloadKey={reloadKey}
+              busy={state.chat.busy}
+              onFix={(error) => prompt(`The app shows this error. Please fix it.\n\n${error}`, [])}
+            />
+          )}
+        </div>
+      </main>
     </div>
   )
 }

@@ -89,8 +89,8 @@ export class SqliteFs implements ExecutionEnv {
     return rows.map((row) => ({ ...row, path: row.path.slice(APP_PREFIX.length) }))
   }
 
-  async writeAppFile(path: string, text: string): Promise<void> {
-    await this.#put(`${APP_PREFIX}${path}`, encoder.encode(text))
+  async writeAppFile(path: string, content: string | Uint8Array): Promise<void> {
+    await this.#put(`${APP_PREFIX}${path}`, content instanceof Uint8Array ? content : encoder.encode(content))
   }
 
   /** Writes `files` as the app when it has none yet. */
