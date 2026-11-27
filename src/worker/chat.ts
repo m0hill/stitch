@@ -23,8 +23,6 @@ const textOf = (content: Content) =>
     ? content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("").trim()
     : content
 
-// What the person wrote: their message's first part. Later parts are images and the notes that go
-// with them (ProjectDO.#content).
 const stepsOf = (content: Content): Step[] =>
   Array.isArray(content)
     ? content.flatMap((part) => {
@@ -34,6 +32,8 @@ const stepsOf = (content: Content): Step[] =>
       })
     : []
 
+// What the person wrote: their message's first part. Later parts are images and the notes that go
+// with them (ProjectDO.#content).
 const said = (content: Content) => (Array.isArray(content) ? textOf(content.slice(0, 1)) : content)
 
 const viewDoc = <T extends JsonObject>(view: ConversationView, token: ConversationDocToken<T>): T | undefined =>
@@ -68,7 +68,6 @@ export class ChatHistory {
     const busy = live?.run !== undefined
     const partial = live?.generation?.message
     const streamed = partial === undefined ? "" : textOf(partial.content)
-    const streaming = partial === undefined ? [] : stepsOf(partial.content)
     const failure = busy ? undefined : live?.runFailure
     // Notes sent while the builder works wait here until it can take them in.
     const inbox = viewDoc(view, InboxDoc)
@@ -83,11 +82,11 @@ export class ChatHistory {
       items: [
         ...this.#items,
         ...(streamed === "" ? [] : [{ kind: "builder", key: "live", text: streamed } satisfies ChatItem]),
-        ...(streaming.length === 0 ? [] : [{ kind: "steps", key: "live:steps", steps: streaming } satisfies ChatItem]),
         ...queued,
       ],
       busy,
       retrying: live?.generation?.retry !== undefined,
+      doing: partial === undefined ? undefined : stepsOf(partial.content).at(-1),
       ended:
         failure === undefined
           ? undefined

@@ -135,6 +135,8 @@ const ChatStateSchema = obj({
   retrying: bool(),
   /** How the last run ended, when it ended without an answer. */
   ended: opt(union([obj({ stopped: lit(true) }), obj({ stopped: lit(false), detail: opt(str()) })])),
+  /** The step the builder is taking now, while its call streams in. */
+  doing: opt(StepSchema),
 })
 
 export type ChatState = Static<typeof ChatStateSchema>

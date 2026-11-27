@@ -170,11 +170,9 @@ export function Chat({ projectId, chat, connected, onPrompt, onStop, onContinue 
     if (element !== null && pinned.current) element.scrollTop = element.scrollHeight
   }, [chat])
 
-  // The step being taken goes in the working line, not with the steps taken.
-  const live = chat.items.find((item) => item.key === "live:steps")
-  const all = turns(chat.items.filter((item) => item !== live))
+  const all = turns(chat.items)
   const last = all.at(-1)
-  const working = chat.busy && <Working retrying={chat.retrying} step={live?.kind === "steps" ? live.steps.at(-1) : undefined} />
+  const working = chat.busy && <Working retrying={chat.retrying} step={chat.doing} />
   const empty = chat.items.length === 0 && !chat.busy
   const done = !chat.busy && chat.ended === undefined && chat.items.at(-1)?.kind === "builder"
 

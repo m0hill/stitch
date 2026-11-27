@@ -8,13 +8,13 @@ const readTool = createReadTool()
 const writeTool = createWriteTool()
 const editTool = createEditTool()
 
-/** The tools that change the app's files. */
-export const FILE_CHANGING_TOOLS: ReadonlySet<string> = new Set([writeTool.name, editTool.name])
-
 export const LIST_FILES = "list_files"
 
-/** The builder's tools by what they do, for the chat to say (steps.ts). */
+/** The builder's file tools by what they do, for the chat to say (steps.ts). */
 export const FILE_TOOLS = { read: readTool.name, write: writeTool.name, edit: editTool.name, list: LIST_FILES } as const
+
+/** The tools that change the app's files. */
+export const FILE_CHANGING_TOOLS: ReadonlySet<string> = new Set([FILE_TOOLS.write, FILE_TOOLS.edit])
 
 export const builderTools = (fs: SqliteFs, database: DurableObjectStub<AppDataDO>): ToolRegistration[] => [
   readTool,
