@@ -71,8 +71,9 @@ export type AppBindings = ReturnType<typeof appBindings>
 
 export const DATABASE_PROMPT = `Data:
 
-- Data only this person needs on this device (settings, a personal to-do list) can live in the browser (localStorage), with no server code.
-- Data that should be shared, or kept across devices (anything several people use, posts, sign-ups, scores, an inventory), goes in the app's database through src/server.ts.
+- Whatever the person keeps goes in the app's database, through src/server.ts: a to-do list, notes, posts, sign-ups, scores, an inventory. People expect it on every device they open the app on, and the browser loses it.
+- The browser (localStorage) holds only how the app looks and what's on screen: a theme, a chosen tab, a game in progress.
+- When you finish, say in plain words where the app keeps things ("your list is saved, so it's there on your phone too").
 - The database is SQLite, the server's c.env.DB: \`const rows = await c.env.DB.query<Todo>("SELECT * FROM todos WHERE done = ?", 0)\` returns an array of rows; \`const { changes } = await c.env.DB.run("INSERT INTO todos (title) VALUES (?)", title)\` changes data. Always pass values as ? parameters, never by building SQL strings.
 - Create tables with the database tool before the server uses them, and check them there too (call it without sql to see every table). Also run each table's CREATE TABLE IF NOT EXISTS in the server before using it, so the app still works on an empty database.
 - Data in the database is real: never drop a table or delete rows the person didn't ask to remove. Change tables with ALTER TABLE.`

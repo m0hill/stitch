@@ -22,6 +22,9 @@ export const File = unavailable, FileTree = unavailable, useFileTree = unavailab
 
 export default defineConfig({
   server: { host: "0.0.0.0", port: 8799, allowedHosts: true },
+  // Vite's startup scan misses these: found later, they're bundled again, and a tab that misses the
+  // reload (a phone in the background) mixes old and new copies of React and breaks.
+  optimizeDeps: { include: [...BROWSER_ONLY, "@earendil-works/pi-schema", "lucide-react"] },
   resolve: {
     alias: {
       // ESLint (the app checker) requires esquery as CommonJS; its ES build would arrive as
