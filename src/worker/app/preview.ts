@@ -1,5 +1,5 @@
 import { handleAssetRequest } from "@cloudflare/worker-bundler"
-import type { AppBindings } from "./appdb"
+import type { AppBindings } from "./database"
 import { brokenPage, type AppBuilder } from "./build"
 
 type App = {

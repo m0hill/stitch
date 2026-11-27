@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { arr, compile, str } from "@earendil-works/pi-schema"
-import { parseServerMessage, paths, type ChatState, type ClientMessage, type FilesState } from "../protocol"
+import { parseServerMessage, paths, type ChatState, type ClientMessage } from "../protocol"
 
-type ProjectState = { connected: boolean; title: string; chat: ChatState; files: FilesState }
+type ProjectState = { connected: boolean; title: string; chat: ChatState; version: string }
 
 const INITIAL: ProjectState = {
   connected: false,
   title: "",
   chat: { items: [], busy: false, retrying: false, ended: undefined },
-  files: { version: "" },
+  version: "",
 }
 
 export function useProject(id: string) {
@@ -38,7 +38,7 @@ export function useProject(id: string) {
 
         // Our own server: anything else is a bug, or a page older than the server.
         if (message === undefined) throw new Error(`Unexpected message from the project: ${event.data.slice(0, 200)}`)
-        setState({ connected: true, title: message.title, chat: message.chat, files: message.files })
+        setState({ connected: true, ...message })
       }
 
       ws.onclose = () => {

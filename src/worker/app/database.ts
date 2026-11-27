@@ -36,23 +36,33 @@ export class AppDataDO extends DurableObject<Env> {
   }
 }
 
-const appData = (env: Env, projectId: string) => env.APP_DATA.get(env.APP_DATA.idFromName(projectId))
+export const appDatabase = (env: Env, projectId: string): DurableObjectStub<AppDataDO> =>
+  env.APP_DATA.get(env.APP_DATA.idFromName(projectId))
 
 // What a generated app's server gets as env.DB. Its props name the project, fixed by the
 // builder when it loads the app, so an app can only open its own database.
 export class AppDatabase extends WorkerEntrypoint<Env, { projectId: string }> {
   async query(sql: string, ...params: SqlValue[]): Promise<Record<string, SqlValue>[]> {
-    return (await appData(this.env, this.ctx.props.projectId).query(sql, params)).rows
+    return (await appDatabase(this.env, this.ctx.props.projectId).query(sql, params)).rows
   }
 
   async run(sql: string, ...params: SqlValue[]): Promise<{ changes: number }> {
-    const { changes } = await appData(this.env, this.ctx.props.projectId).query(sql, params)
+    const { changes } = await appDatabase(this.env, this.ctx.props.projectId).query(sql, params)
 
     return { changes }
   }
 }
 
-// The bindings a generated app's server gets as its env.
+/** AppDatabase as the app's server types it (template.ts), for the values JSON can carry. */
+export const DATABASE_TYPE = `type SqlValue = string | number | null
+
+type Env = {
+  DB: {
+    query<Row>(sql: string, ...params: SqlValue[]): Promise<Row[]>
+    run(sql: string, ...params: SqlValue[]): Promise<{ changes: number }>
+  }
+}`
+
 export const appBindings = (ctx: DurableObjectState, projectId: string) => ({
   DB: ctx.exports.AppDatabase({ props: { projectId } }),
 })
@@ -67,7 +77,7 @@ export const DATABASE_PROMPT = `Data:
 - Create tables with the database tool before the server uses them, and check them there too (call it without sql to see every table). Also run each table's CREATE TABLE IF NOT EXISTS in the server before using it, so the app still works on an empty database.
 - Data in the database is real: never drop a table or delete rows the person didn't ask to remove. Change tables with ALTER TABLE.`
 
-export const databaseTool = (env: Env, projectId: string) =>
+export const databaseTool = (db: DurableObjectStub<AppDataDO>) =>
   defineTool({
     name: "database",
     description:
@@ -80,8 +90,6 @@ export const databaseTool = (env: Env, projectId: string) =>
       { open: true },
     ),
     execute: async ({ sql, params }) => {
-      const db = appData(env, projectId)
-
       if (sql === undefined) {
         const tables = await db.schema()
 

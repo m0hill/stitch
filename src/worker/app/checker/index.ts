@@ -3,13 +3,15 @@ import tsParser from "@typescript-eslint/parser"
 import reactHooks from "eslint-plugin-react-hooks"
 import { Linter } from "eslint/universal"
 import ts from "typescript"
+import { APP_LAYOUT } from "../layout"
 import antiSlop from "./anti-slop/index"
+import { reactRules } from "./react-rules"
 
 // Checks an app's source the way an editor would: TypeScript's type errors, then lint rules that
 // catch what types don't (React's rules of hooks, and the anti-slop rules copied from hearth).
 // Loaded only when a build is checked: TypeScript is large.
 
-/** The app's files by path ("src/App.tsx"), with its installed packages under node_modules/. */
+/** The app's files by path, with its installed packages under node_modules/. */
 type Sources = ReadonlyMap<string, string>
 
 const MAX_PROBLEMS = 30
@@ -44,15 +46,26 @@ const COMPILER_OPTIONS: ts.CompilerOptions = {
   isolatedModules: true,
 }
 
-const isSource = (path: string) => path.startsWith("src/") && /\.tsx?$/.test(path)
+const isSource = (path: string) => path.startsWith(APP_LAYOUT.sources) && /\.tsx?$/.test(path)
 
-/** Every problem found, one per line, or none. */
-export async function check(sources: Sources): Promise<string[]> {
-  const problems = [...(await typeErrors(sources)), ...lintErrors(sources)]
+type Checked = {
+  /** One per line; none when the code checks out. */
+  problems: string[]
+  /** Sources whose problems could be fixed without a decision (spacing), as fixed. */
+  fixed: Map<string, string>
+}
 
-  return problems.length > MAX_PROBLEMS
-    ? [...problems.slice(0, MAX_PROBLEMS), `…and ${problems.length - MAX_PROBLEMS} more.`]
-    : problems
+export async function check(sources: Sources): Promise<Checked> {
+  const lint = lintErrors(sources)
+  const problems = [...(await typeErrors(sources)), ...lint.problems]
+
+  return {
+    problems:
+      problems.length > MAX_PROBLEMS
+        ? [...problems.slice(0, MAX_PROBLEMS), `…and ${problems.length - MAX_PROBLEMS} more.`]
+        : problems,
+    fixed: lint.fixed,
+  }
 }
 
 async function typeErrors(sources: Sources): Promise<string[]> {
@@ -90,6 +103,7 @@ const PLUGINS = {
   // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- two libraries' plugin types, bridged once
   "anti-slop": withoutOptionChecks(antiSlop as unknown as ESLintPlugin),
   "react-hooks": withoutOptionChecks(reactHooks),
+  app: reactRules,
 }
 
 type ESLintPlugin = NonNullable<Linter.Config["plugins"]>[string]
@@ -117,6 +131,7 @@ const LINT_CONFIG: Linter.Config[] = [
     rules: {
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
+      "app/no-banned-hooks": "error",
       "anti-slop/no-array-filter-map": "error",
       "anti-slop/no-reduce-accumulator-copy": "error",
       "anti-slop/no-chained-type-assertions": "error",
@@ -138,10 +153,21 @@ const LINT_CONFIG: Linter.Config[] = [
   },
 ]
 
-function lintErrors(sources: Sources): string[] {
-  return [...sources].filter(([path]) => isSource(path)).flatMap(([path, text]) =>
-    linter
-      .verify(text, LINT_CONFIG, { filename: path })
-      .map((message) => `${path}:${message.line}:${message.column} ${message.message}${message.ruleId === null ? "" : ` (${message.ruleId})`}`),
-  )
+function lintErrors(sources: Sources): Checked {
+  const problems: string[] = []
+  const fixed = new Map<string, string>()
+
+  for (const [path, text] of sources) {
+    if (!isSource(path)) continue
+    // Reports what's left after the fixes, at its place in the fixed source.
+    const result = linter.verifyAndFix(text, LINT_CONFIG, { filename: path })
+
+    if (result.fixed) fixed.set(path, result.output)
+
+    for (const message of result.messages) {
+      problems.push(`${path}:${message.line}:${message.column} ${message.message}${message.ruleId === null ? "" : ` (${message.ruleId})`}`)
+    }
+  }
+
+  return { problems, fixed }
 }

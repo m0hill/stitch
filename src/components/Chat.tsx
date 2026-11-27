@@ -1,7 +1,7 @@
+import { Markdown } from "@pierre/words/react"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import type { ChatItem, ChatState } from "../protocol"
 import { Composer } from "./Composer"
-import { RichText } from "./RichText"
 import { buttonClass } from "./ui"
 
 // What the builder is up to, in words for someone who doesn't care which file it touched.
@@ -68,7 +68,9 @@ function BuilderTurn({ items, children }: { items: ChatItem[]; children?: ReactN
     <div className="voice-text flex min-w-0 animate-rise flex-col gap-2">
       <p className="voice text-lg leading-none text-ink-text">Builder</p>
       {items.map((item) => (
-        <RichText key={item.key} text={item.text} />
+        <Markdown key={item.key} className="reply" isAnimating={item.key === "live"}>
+          {item.text}
+        </Markdown>
       ))}
       {children}
     </div>

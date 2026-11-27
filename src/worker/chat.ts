@@ -37,8 +37,6 @@ export class ChatHistory {
   }
 
   async state(view: ConversationView, context: Context): Promise<ChatState> {
-    // Loads what came before the view's window: everything at first, and later any entries that
-    // dropped out of the window between two updates.
     if (view.before !== undefined && (this.#last === undefined || view.before > this.#last)) {
       let cursor
 

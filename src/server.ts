@@ -1,13 +1,12 @@
 import handler from "@tanstack/react-start/server-entry"
 import { parseRoute, paths } from "./protocol"
 
-export { AppDatabase, AppDataDO } from "./worker/appdb"
+export { AppDatabase, AppDataDO } from "./worker/app/database"
 
 export { AuthDO } from "./worker/auth"
 
 export { ProjectDO } from "./worker/project"
 
-// Project URLs go to the project's object; everything else is the builder UI (TanStack Start).
 export default {
   async fetch(request, env) {
     const url = new URL(request.url)

@@ -71,8 +71,17 @@ export class SqliteFs implements ExecutionEnv {
   }
 
   async appFiles(): Promise<{ path: string; size: number }[]> {
-    const rows = await this.#db.all<{ path: string; size: number }>(
-      "SELECT path, length(data) AS size FROM vf_files WHERE substr(path, 1, ?) = ? ORDER BY path",
+    return await this.#appRows<{ path: string; size: number }>("path, length(data) AS size")
+  }
+
+  async appContents(): Promise<{ path: string; data: Uint8Array<ArrayBuffer> }[]> {
+    return await this.#appRows<{ path: string; data: Uint8Array<ArrayBuffer> }>("path, data")
+  }
+
+  // Paths come back relative to the app.
+  async #appRows<T extends { path: string }>(columns: string): Promise<T[]> {
+    const rows = await this.#db.all<T>(
+      `SELECT ${columns} FROM vf_files WHERE substr(path, 1, ?) = ? ORDER BY path`,
       APP_PREFIX.length,
       APP_PREFIX,
     )
@@ -80,22 +89,15 @@ export class SqliteFs implements ExecutionEnv {
     return rows.map((row) => ({ ...row, path: row.path.slice(APP_PREFIX.length) }))
   }
 
-  /** Every app file with its contents, for a build. */
-  async appContents(): Promise<{ path: string; data: Uint8Array<ArrayBuffer> }[]> {
-    const rows = await this.#db.all<{ path: string; data: Uint8Array<ArrayBuffer> }>(
-      "SELECT path, data FROM vf_files WHERE substr(path, 1, ?) = ? ORDER BY path",
-      APP_PREFIX.length,
-      APP_PREFIX,
-    )
-
-    return rows.map((row) => ({ ...row, path: row.path.slice(APP_PREFIX.length) }))
+  async writeAppFile(path: string, text: string): Promise<void> {
+    await this.#put(`${APP_PREFIX}${path}`, encoder.encode(text))
   }
 
   /** Writes `files` as the app when it has none yet. */
   async seed(files: Record<string, string>): Promise<void> {
     if ((await this.appFiles()).length > 0) return
 
-    for (const [path, text] of Object.entries(files)) await this.#put(`${APP_PREFIX}${path}`, encoder.encode(text))
+    for (const [path, text] of Object.entries(files)) await this.writeAppFile(path, text)
   }
 
   async appFile(path: string): Promise<Uint8Array<ArrayBuffer> | undefined> {
@@ -103,13 +105,13 @@ export class SqliteFs implements ExecutionEnv {
     return (await this.#row(`${APP_ROOT}${normalize(path, "/")}`))?.data
   }
 
-  async state(): Promise<{ version: string }> {
+  /** Changes whenever any file does. */
+  async version(): Promise<string> {
     const row = await this.#db.get<{ n: number }>("SELECT n FROM vf_version")
 
-    return { version: String(row?.n ?? 0) }
+    return String(row?.n ?? 0)
   }
 
-  // Every change bumps the version, so the preview never runs stale code.
   async #changed(): Promise<void> {
     await this.#db.run("UPDATE vf_version SET n = n + 1")
   }

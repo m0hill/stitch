@@ -12,15 +12,12 @@ const recentLists = compile(arr(RecentSchema))
 
 const KEY = "stitch:recents"
 
-// The list from before the app was renamed, read until something is saved under the new key.
-const OLD_KEY = "vibeflare:recents"
-
 const listeners = new Set<() => void>()
 
 // The stored text, which only changes when the list does: React compares snapshots by identity.
 function stored(): string {
   try {
-    return localStorage.getItem(KEY) ?? localStorage.getItem(OLD_KEY) ?? "[]"
+    return localStorage.getItem(KEY) ?? "[]"
   } catch {
     return "[]"
   }

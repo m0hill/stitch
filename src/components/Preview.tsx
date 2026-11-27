@@ -1,7 +1,6 @@
-import { compile, lit, obj, str } from "@earendil-works/pi-schema"
 import { useEffect, useRef, useState } from "react"
 import { buttonClass } from "./ui"
-import { APP_ERROR, paths } from "../protocol"
+import { parseAppError, paths } from "../protocol"
 
 export type Device = "desktop" | "phone"
 
@@ -15,41 +14,60 @@ type Props = {
   onFix: (error: string) => void
 }
 
-// What build.ts's reporting script posts from the app's page.
-const appErrors = compile(obj({ type: lit(APP_ERROR), message: str() }, { open: true }))
-
 export function Preview({ id, version, device, reloadKey, busy, onFix }: Props) {
   const src = `${paths.preview(id)}?v=${encodeURIComponent(version)}&r=${reloadKey}`
-  // Both belong to the page they came from, so a new page starts loading, with no error.
+  // The page on screen, while the next one loads out of sight and takes its place once loaded,
+  // so each change appears without a blank flash. While the builder works, a page that reports an
+  // error is a change in progress: the last working one stays up.
+  const [shown, setShown] = useState<string>()
   const [loaded, setLoaded] = useState<string>()
   const [report, setReport] = useState<{ src: string; message: string }>()
-  const loading = loaded !== src
-  const error = report?.src === src ? report.message : undefined
-  const frameRef = useRef<HTMLIFrameElement>(null)
+  const frames = useRef(new Map<string, HTMLIFrameElement>())
+  const errorIn = (page: string) => (report?.src === page ? report.message : undefined)
+  // Once the builder stops, the newest page shows even if it's broken, so its error can be fixed.
+  const visible = shown === undefined || (!busy && loaded === src) ? src : shown
+  const loading = visible !== src || loaded !== src
+  const error = visible === src ? errorIn(src) : undefined
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      if (event.source !== frameRef.current?.contentWindow || !appErrors.check(event.data)) return
-      const { message } = event.data
+      const message = parseAppError(event)
+      const page = [...frames.current].find(([, frame]) => frame.contentWindow === event.source)?.[0]
 
-      setReport((current) => (current?.src === src ? current : { src, message }))
+      if (message === undefined || page === undefined) return
+
+      setReport((current) => (current?.src === page ? current : { src: page, message }))
     }
 
     window.addEventListener("message", onMessage)
 
     return () => window.removeEventListener("message", onMessage)
-  }, [src])
+  }, [])
 
-  const frame = (
+  const onLoad = (page: string) => {
+    setLoaded(page)
+
+    if (!busy || errorIn(page) === undefined) setShown(page)
+  }
+
+  // The shown page first and the next after it, so when the next takes over React keeps its
+  // iframe where it is: a moved iframe reloads.
+  const pages = visible === src ? [src] : [visible, src]
+
+  const frame = pages.map((page) => (
     <iframe
-      ref={frameRef}
-      key={device}
-      src={src}
-      title="App preview"
-      onLoad={() => setLoaded(src)}
-      className="size-full bg-[#fff]"
+      key={page}
+      ref={(element) => {
+        if (element === null) frames.current.delete(page)
+        else frames.current.set(page, element)
+      }}
+      src={page}
+      title={page === visible ? "App preview" : "Next app preview"}
+      aria-hidden={page !== visible}
+      onLoad={() => onLoad(page)}
+      className={`absolute inset-0 size-full bg-[#fff] ${page === visible ? "" : "pointer-events-none opacity-0"}`}
     />
-  )
+  ))
 
   return (
     <div className="relative size-full">
@@ -78,10 +96,10 @@ export function Preview({ id, version, device, reloadKey, busy, onFix }: Props) 
       )}
 
       {device === "desktop" ? (
-        <div className="size-full overflow-hidden border border-border bg-surface">{frame}</div>
+        <div className="relative size-full overflow-hidden border border-border bg-surface">{frame}</div>
       ) : (
         <div className="grid size-full place-items-center overflow-auto py-2">
-          <div className="h-[min(844px,100%)] w-[390px] max-w-full shrink-0 overflow-hidden rounded-[2.4rem] border-[7px] border-primary bg-surface">
+          <div className="h-[min(844px,100%)] w-[390px] max-w-full shrink-0 overflow-hidden relative rounded-[2.4rem] border-[7px] border-primary bg-surface">
             {frame}
           </div>
         </div>

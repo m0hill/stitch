@@ -17,7 +17,6 @@ const searches = compile(obj({ q: opt(str()) }, { open: true }))
 export const Route = createFileRoute("/project/$id")({
   // Live state comes over a WebSocket, so there is nothing to render on the server.
   ssr: false,
-  // The first prompt rides in the URL (?q=) from the home page.
   validateSearch: (search): { q?: string } => (searches.check(search) && search.q !== undefined ? { q: search.q } : {}),
   component: Builder,
 })
@@ -97,7 +96,7 @@ function Builder() {
 
   return (
     <div className="flex h-dvh flex-col" style={voiceStyle(id)}>
-      <header className="flex shrink-0 items-center gap-1 border-b border-border pt-[env(safe-area-inset-top)] pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))] sm:px-4">
+      <header className="flex shrink-0 items-center gap-1 pt-[env(safe-area-inset-top)] pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))] sm:px-4">
         <div className="flex min-w-0 flex-1 items-center gap-1 py-2.5">
           <Link to="/" aria-label="All apps" title="All apps" className={`${iconButtonClass()} -ml-1.5`}>
             <ArrowLeft className="size-5" />
@@ -177,11 +176,11 @@ function Builder() {
 
           <div className="min-h-0 flex-1 px-3 pb-3 sm:px-4 sm:pb-4">
             {pane === "code" ? (
-              <CodeView id={id} version={state.files.version} />
+              <CodeView id={id} version={state.version} />
             ) : (
               <Preview
                 id={id}
-                version={state.files.version}
+                version={state.version}
                 device={device}
                 reloadKey={reloadKey}
                 busy={state.chat.busy}

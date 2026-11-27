@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "@pierre/words/styles.css" layer(components);
 
 /*
  * Printed like a risograph: neutral paper and black, plus one bright ink per app
@@ -260,6 +261,11 @@
 
   .loading-bar {
     animation: slide 1.1s ease-in-out infinite;
+  }
+
+  /* Chat replies: closer spacing than an article's. */
+  .reply :where(p, ul, ol, blockquote, table, [data-markdown="code-block"]) {
+    margin-block: 0.6em;
   }
 
   .scrollbar-thin {

@@ -1,4 +1,5 @@
 import { Moon, Sun } from "lucide-react"
+import { useSyncExternalStore } from "react"
 import { iconButtonClass } from "./ui"
 
 // Runs before first paint (inlined in the head, so it can use nothing from outside itself). The
@@ -65,3 +66,17 @@ export function ThemeToggle() {
     </button>
   )
 }
+
+type Theme = "light" | "dark"
+
+function subscribe(onChange: () => void): () => void {
+  const observer = new MutationObserver(onChange)
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] })
+
+  return () => observer.disconnect()
+}
+
+const current = (): Theme => (document.documentElement.dataset.theme === "dark" ? "dark" : "light")
+
+/** The theme on screen, for parts that colour themselves instead of following the CSS. */
+export const useTheme = (): Theme => useSyncExternalStore(subscribe, current, () => "light")

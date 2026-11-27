@@ -18,19 +18,20 @@ import {
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite"
 import { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
 import { parseClientMessage, type ServerMessage } from "../protocol"
-import { appBindings } from "./appdb"
+import { appBindings, appDatabase } from "./app/database"
 import { credentials } from "./auth"
 import { ChatHistory } from "./chat"
-import { preview } from "./preview"
+import { preview } from "./app/preview"
 import { SYSTEM_PROMPT } from "./prompt"
 import { skillsSection, skillTools } from "./skills"
-import { AppBuilder } from "./build"
-import { TEMPLATE } from "./template"
-import { buildCheck, builderTools } from "./tools"
+import { AppBuilder } from "./app/build"
+import { buildCheck } from "./app/check"
+import { TEMPLATE } from "./app/template"
+import { builderTools } from "./tools"
 import { APP_ROOT, SqliteFs } from "./vfs"
 
 // Set when a conversation is created: existing projects keep the model they started with.
-const MODEL = { provider: "openai", modelId: "gpt-6.2-sol" } satisfies ModelRef
+const MODEL = { provider: "openai", modelId: "gpt-6-luna" } satisfies ModelRef
 const context = BACKGROUND_CONTEXT
 const HEARTBEAT_MS = 60_000
 
@@ -77,7 +78,6 @@ export class ProjectDO extends DurableObject<Env> {
     }
   }
 
-  // The agent opens on first need: serving the app's files doesn't.
   #open(): Promise<Agent> {
     this.#agent ??= this.ctx.blockConcurrencyWhile(async () => {
       // Armed before anything can throw, so an object whose open fails is started again.
@@ -93,8 +93,8 @@ export class ProjectDO extends DurableObject<Env> {
       registry.install(
         defineExtension({
           name: "builder",
-          tools: [...builderTools(fs, this.env, this.#id), ...skillTools()],
-          hooks: [buildCheck(await this.#builder)],
+          tools: [...builderTools(fs, appDatabase(this.env, this.#id)), ...skillTools()],
+          hooks: [buildCheck(await this.#builder, fs)],
           sections: [section("preamble", () => SYSTEM_PROMPT, { tag: false }), skillsSection],
         }),
       )
@@ -105,7 +105,7 @@ export class ProjectDO extends DurableObject<Env> {
           models,
           registry,
           conversationCreated: (tx, conversation) =>
-            configure(tx, conversation.id, { model: MODEL, thinkingLevel: "medium", cwd: APP_ROOT }),
+            configure(tx, conversation.id, { model: MODEL, thinkingLevel: "max", cwd: APP_ROOT }),
           env: () => fs,
           onWake: (wake) => void this.#arm(wake).catch(() => this.ctx.abort("Alarm write failed")),
           onReport: (report) => console.error("harness report", report.kind, report.error),
@@ -230,7 +230,6 @@ export class ProjectDO extends DurableObject<Env> {
         )
       }
 
-      // Picks up a run that stopped without an answer, from where it stopped.
       if (message.type === "continue") {
         try {
           await root.submit({ type: "continue" }, context)
@@ -261,7 +260,6 @@ export class ProjectDO extends DurableObject<Env> {
     await (await watching).stop()
   }
 
-  // One watch for every browser, dropped when it ends so the next browser starts another.
   #watchChat(): Promise<ConversationWatch> {
     const watching = (this.#watching ??= (async () => {
       const { root } = await this.#open()
@@ -302,10 +300,9 @@ export class ProjectDO extends DurableObject<Env> {
   // every file change reaches the browsers here.
   async #render(history: ChatHistory, view: ConversationView): Promise<void> {
     const message: ServerMessage = {
-      type: "state",
       title: (await this.#title).value,
       chat: await history.state(view, context),
-      files: await (await this.#fs).state(),
+      version: await (await this.#fs).version(),
     }
 
     this.#lastState = JSON.stringify(message)

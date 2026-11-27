@@ -30,7 +30,6 @@ const useGreeting = () =>
     () => "Hello.",
   )
 
-// Each word of the heading inflates a beat after the one before it.
 const beat = (word: number) => 260 + word * 110
 
 const QUESTION: readonly (readonly [string, number, number, string?])[] = [

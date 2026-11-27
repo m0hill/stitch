@@ -1,41 +1,70 @@
-import { FileCode2, FileText, Palette } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { File } from "@pierre/diffs/react"
+import { FileTree, useFileTree } from "@pierre/trees/react"
+import { ChevronDown } from "lucide-react"
+import { useEffect, useState, type CSSProperties } from "react"
 import { listFiles, readFile } from "../lib/project"
+import { APP_LAYOUT } from "../worker/app/layout"
+import { useTheme } from "./Theme"
 
-const iconFor = (path: string) =>
-  path.endsWith(".css") ? Palette : /\.(tsx?|jsx?|html)$/.test(path) ? FileCode2 : FileText
+const FIRST_FILE = APP_LAYOUT.main
+
+// The tree draws in its own shadow root; these carry the page's colours into it.
+const TREE_COLORS: CSSProperties = {
+  "--trees-bg-override": "var(--color-surface)",
+  "--trees-fg-override": "var(--color-foreground)",
+  "--trees-fg-muted-override": "var(--color-muted)",
+  "--trees-bg-muted-override": "var(--color-raised)",
+  "--trees-border-color-override": "var(--color-border)",
+  "--trees-accent-override": "var(--color-ink)",
+}
 
 export function CodeView({ id, version }: { id: string; version: string }) {
   const [files, setFiles] = useState<string[]>([])
-  const [selected, setSelected] = useState<string | undefined>()
-  const [text, setText] = useState("")
+  const [selected, setSelected] = useState<string>(FIRST_FILE)
+  const [text, setText] = useState<string>()
+  // On a phone the tree takes the code's place while a file is picked.
+  const [browsing, setBrowsing] = useState(false)
+  const theme = useTheme()
+
+  const { model } = useFileTree({
+    paths: [],
+    initialExpansion: "open",
+    flattenEmptyDirectories: true,
+    initialSelectedPaths: [FIRST_FILE],
+    // Selecting a folder only opens it; the file shown stays.
+    onSelectionChange: (paths) => {
+      const file = paths.find((path) => !path.endsWith("/"))
+
+      if (file === undefined) return
+      setSelected(file)
+      setBrowsing(false)
+    },
+  })
 
   useEffect(() => {
     let current = true
     void listFiles(id).then((list) => {
       if (!current) return
       setFiles(list)
-      setSelected((path) =>
-        path !== undefined && list.includes(path) ? path : list.includes("src/App.tsx") ? "src/App.tsx" : list[0],
-      )
+      model.resetPaths(list)
     })
 
     return () => {
       current = false
     }
-  }, [id, version])
+  }, [id, version, model])
+
+  const shown = files.includes(selected) ? selected : files[0]
 
   useEffect(() => {
-    if (selected === undefined) return
+    if (shown === undefined) return
     let current = true
-    void readFile(id, selected).then((content) => current && setText(content))
+    void readFile(id, shown).then((content) => current && setText(content))
 
     return () => {
       current = false
     }
-  }, [id, selected, version])
-
-  const lines = useMemo(() => text.split("\n"), [text])
+  }, [id, shown, version])
 
   if (files.length === 0) {
     return (
@@ -47,36 +76,31 @@ export function CodeView({ id, version }: { id: string; version: string }) {
 
   return (
     <div className="flex size-full min-h-0 overflow-hidden border border-border bg-surface max-sm:flex-col">
-      <ul className="scrollbar-thin shrink-0 overflow-auto border-border p-2 max-sm:flex max-sm:gap-1 max-sm:border-b sm:w-56 sm:border-r">
-        {files.map((file) => {
-          const Icon = iconFor(file)
-          const active = file === selected
-
-          return (
-            <li key={file}>
-              <button
-                type="button"
-                onClick={() => setSelected(file)}
-                className={`flex w-full items-center gap-2 rounded-full px-3 py-1.5 text-left text-[14px] font-medium whitespace-nowrap transition ${
-                  active ? "bg-ink text-on-ink" : "text-muted hover:bg-raised hover:text-foreground"
-                }`}
-              >
-                <Icon className="size-3.5 shrink-0" />
-                {file}
-              </button>
-            </li>
-          )
-        })}
-      </ul>
-      <div className="scrollbar-thin min-h-0 min-w-0 flex-1 overflow-auto">
-        <pre className="py-3 font-mono text-[12.5px] leading-[1.7]">
-          {lines.map((line, index) => (
-            <div key={index} className="flex hover:bg-raised">
-              <span className="w-12 shrink-0 pr-4 text-right text-subtle select-none">{index + 1}</span>
-              <code className="pr-6 whitespace-pre">{line}</code>
-            </div>
-          ))}
-        </pre>
+      <button
+        type="button"
+        aria-expanded={browsing}
+        onClick={() => setBrowsing((open) => !open)}
+        className="flex shrink-0 cursor-pointer items-center gap-2 border-b border-border px-4 py-2.5 text-left text-[14px] font-medium sm:hidden"
+      >
+        <span className="min-w-0 flex-1 truncate">{shown}</span>
+        <ChevronDown className={`size-4 shrink-0 text-muted transition-transform ${browsing ? "rotate-180" : ""}`} />
+      </button>
+      <div className={`min-h-0 shrink-0 border-border sm:w-56 sm:border-r ${browsing ? "max-sm:flex-1" : "max-sm:hidden"}`}>
+        <FileTree model={model} style={TREE_COLORS} className="size-full" />
+      </div>
+      <div className={`scrollbar-thin min-h-0 min-w-0 flex-1 overflow-auto ${browsing ? "max-sm:hidden" : ""}`}>
+        {shown !== undefined && text !== undefined && (
+          <File
+            file={{ name: shown, contents: text }}
+            options={{
+              preferredHighlighter: "highlights",
+              theme: { light: "pierre-light", dark: "pierre-dark" },
+              themeType: theme,
+              disableFileHeader: true,
+              overflow: "scroll",
+            }}
+          />
+        )}
       </div>
     </div>
   )

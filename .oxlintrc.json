@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "ignorePatterns": ["dist/**", "node_modules/**", ".wrangler/**", "src/routeTree.gen.ts", "src/checker/anti-slop/**"],
+  "ignorePatterns": ["dist/**", "node_modules/**", ".wrangler/**", "src/routeTree.gen.ts", "src/worker/app/checker/anti-slop/**"],
   "plugins": ["typescript", "unicorn", "oxc", "react"],
   "categories": {
     "correctness": "error"
@@ -34,7 +34,7 @@
   "jsPlugins": [
     {
       "name": "anti-slop",
-      "specifier": "./src/checker/anti-slop/index.ts"
+      "specifier": "./src/worker/app/checker/anti-slop/index.ts"
     }
   ]
 }

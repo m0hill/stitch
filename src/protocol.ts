@@ -3,8 +3,7 @@ import { arr, bool, compile, lit, obj, oneOf, opt, str, union, type Static, type
 // What the browser and the Worker say to each other: the project URLs, and the messages over a
 // project's WebSocket.
 
-// Older projects have longer ids; newProjectId makes 20 hex digits.
-const PROJECT_ID = /^[a-z0-9-]{1,64}$/
+const PROJECT_ID = /^[0-9a-f]{20}$/
 
 export function newProjectId(): string {
   // Not crypto.randomUUID: it only exists on https and localhost, and this is also opened over
@@ -60,7 +59,14 @@ export function parseRoute(url: URL): Route | undefined {
 /** The type of the message an app's page posts to the builder window when it fails. */
 export const APP_ERROR = "stitch:error"
 
-// Each side parses what it receives against these schemas, and the message types come from them.
+// Posted by the scripts build.ts puts in the app's page.
+const appErrors = compile(obj({ type: lit(APP_ERROR), message: str() }, { open: true }))
+
+export const parseAppError = (event: MessageEvent): string | undefined => {
+  const data: unknown = event.data
+
+  return appErrors.check(data) ? data.message : undefined
+}
 
 const ClientMessageSchema = union([
   obj({ type: lit("prompt"), text: str() }),
@@ -85,19 +91,12 @@ const ChatStateSchema = obj({
 
 export type ChatState = Static<typeof ChatStateSchema>
 
-const FilesStateSchema = obj({
-  /** Changes whenever any file does. */
-  version: str(),
-})
-
-export type FilesState = Static<typeof FilesStateSchema>
-
 const ServerMessageSchema = obj({
-  type: lit("state"),
   /** The first line of the first message; empty before one. */
   title: str(),
   chat: ChatStateSchema,
-  files: FilesStateSchema,
+  /** The app's files' version: changes whenever any file does. */
+  version: str(),
 })
 
 export type ServerMessage = Static<typeof ServerMessageSchema>
@@ -105,10 +104,8 @@ export type ServerMessage = Static<typeof ServerMessageSchema>
 const clientMessages = compile(ClientMessageSchema)
 const serverMessages = compile(ServerMessageSchema)
 
-/** A message from the browser, or undefined when it isn't one. */
 export const parseClientMessage = (text: string): ClientMessage | undefined => parseJson(text, clientMessages)
 
-/** A message from the project, or undefined when it isn't one. */
 export const parseServerMessage = (text: string): ServerMessage | undefined => parseJson(text, serverMessages)
 
 function parseJson<T>(text: string, validator: Validator<T>): T | undefined {
