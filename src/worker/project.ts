@@ -24,6 +24,7 @@ import { appBindings, appDatabase } from "./app/database"
 import { credentials } from "./auth"
 import { ChatHistory } from "./chat"
 import { preview } from "./app/preview"
+import { directionSection } from "./direction"
 import { SYSTEM_PROMPT } from "./prompt"
 import { skillsSection, skillTools } from "./skills"
 import { AppBuilder } from "./app/build"
@@ -98,7 +99,7 @@ export class ProjectDO extends DurableObject<Env> {
           name: "builder",
           tools: [...builderTools(fs, appDatabase(this.env, this.#id)), ...skillTools()],
           hooks: [buildCheck(await this.#builder, fs)],
-          sections: [section("preamble", () => SYSTEM_PROMPT, { tag: false }), skillsSection],
+          sections: [section("preamble", () => SYSTEM_PROMPT, { tag: false }), skillsSection, directionSection(this.#id)],
         }),
       )
 
