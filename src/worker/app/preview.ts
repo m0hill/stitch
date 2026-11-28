@@ -1,9 +1,9 @@
 import type { AppBindings } from "./database"
-import { brokenPage, isVendored, type AppBuilder } from "./build"
+import { brokenPage, isVendored, type Build } from "./build"
 import { imageType } from "../../protocol"
 
 type App = {
-  builder: AppBuilder
+  build: Build
   loader: WorkerLoader
   /** Names this app's code in the loader's cache. */
   name: string
@@ -25,7 +25,7 @@ const contentType = (path: string) => imageType(path) ?? TYPES.get(path.slice(pa
 
 /** Serves the app as it runs: its files first, everything else from its server. */
 export async function serveApp(app: App, request: Request, path: string): Promise<Response> {
-  const build = await app.builder.build()
+  const { build } = app
 
   if (!build.ok) {
     return new Response(brokenPage(build.error), {

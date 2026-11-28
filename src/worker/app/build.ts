@@ -11,15 +11,16 @@ import { folderOf, normalize, relativePath } from "./packages/paths"
 // little memory), its imports pointed at the other files and at its packages' modules
 // (packages.ts), and the browser and the loader read them as separate modules.
 
-export type Build =
-  | {
-      ok: true
-      version: string
-      /** What the browser fetches, by path ("/index.html", "/main.js", "/_vendor/…"). */
-      page: ReadonlyMap<string, string | Uint8Array<ArrayBuffer>>
-      server: AppServer
-    }
-  | { ok: false; error: string }
+export type Build = ({ ok: true } & AppBuild) | { ok: false; error: string }
+
+/** A built app: what its page fetches and what its server runs. */
+export type AppBuild = {
+  /** The files' version it was built from. */
+  version: string
+  /** What the browser fetches, by path ("/index.html", "/main.js", "/_vendor/…"). */
+  page: ReadonlyMap<string, string | Uint8Array<ArrayBuffer>>
+  server: AppServer
+}
 
 /** The app's server as the loader takes it. */
 export type AppServer = {

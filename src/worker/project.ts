@@ -27,7 +27,7 @@ import { serveApp } from "./app/preview"
 import { Published, sites, type PublishResult } from "./publish"
 import { SYSTEM_PROMPT } from "./prompt"
 import { skillsSection } from "./skills"
-import { AppBuilder } from "./app/build"
+import { AppBuilder, type Build } from "./app/build"
 import { buildCheck } from "./app/check"
 import { fromBase64, saveAttachments } from "./app/images"
 import { appTemplate } from "./app/template"
@@ -222,13 +222,9 @@ export class ProjectDO extends DurableObject<Env> {
     return await this.#serve(await this.#builder, request, path, "preview")
   }
 
-  /** The app as published at `address`, for its visitors. */
-  async site(request: Request, address: string): Promise<Response> {
-    const builder = await (await this.#published).site(address)
-
-    if (builder === undefined) return new Response("Nothing is published here.", { status: 404 })
-
-    return await this.#serve(builder, request, new URL(request.url).pathname, "site")
+  /** MIGRATION: the copy published before sites kept their own build (SiteDO's #moveFrom). */
+  async movePublished(): Promise<Build | undefined> {
+    return await (await this.#published).movePublished()
   }
 
   async publish(address: string): Promise<PublishResult> {
@@ -259,9 +255,9 @@ export class ProjectDO extends DurableObject<Env> {
 
   // The preview and the published app share the app's database; the builder's tries get a scratch
   // one, so trying a route never touches the person's data. Each names its own code in the loader.
-  async #serve(builder: AppBuilder, request: Request, path: string, kind: "preview" | "site" | "try"): Promise<Response> {
+  async #serve(builder: AppBuilder, request: Request, path: string, kind: "preview" | "try"): Promise<Response> {
     const database = kind === "try" ? scratchDatabase(this.#id) : this.#id
-    const app = { builder, loader: this.env.LOADER, name: `${this.#id}:${kind}`, env: appBindings(this.ctx, database) }
+    const app = { build: await builder.build(), loader: this.env.LOADER, name: `${this.#id}:${kind}`, env: appBindings(this.ctx, database) }
 
     return await serveApp(app, request, path)
   }
