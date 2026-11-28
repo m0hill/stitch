@@ -1,6 +1,6 @@
 import type { AppBindings } from "./database"
 import { brokenPage, isVendored, type Build } from "./build"
-import { imageType } from "../../protocol"
+import { contentType } from "./layout"
 
 type App = {
   build: Build
@@ -9,19 +9,6 @@ type App = {
   name: string
   env: AppBindings
 }
-
-const TYPES = new Map([
-  ["js", "text/javascript; charset=utf-8"],
-  ["mjs", "text/javascript; charset=utf-8"],
-  ["html", "text/html; charset=utf-8"],
-  ["css", "text/css; charset=utf-8"],
-  ["json", "application/json; charset=utf-8"],
-  ["txt", "text/plain; charset=utf-8"],
-  ["webmanifest", "application/manifest+json"],
-  ["ico", "image/x-icon"],
-])
-
-const contentType = (path: string) => imageType(path) ?? TYPES.get(path.slice(path.lastIndexOf(".") + 1)) ?? "application/octet-stream"
 
 /** Serves the app as it runs: its files first, everything else from its server. */
 export async function serveApp(app: App, request: Request, path: string): Promise<Response> {
@@ -34,13 +21,13 @@ export async function serveApp(app: App, request: Request, path: string): Promis
     })
   }
 
-  const file = build.page.get(path.endsWith("/") ? `${path}index.html` : path)
+  const filePath = path.endsWith("/") ? `${path}index.html` : path
+  const file = build.page.get(filePath)
 
   if (file !== undefined && (request.method === "GET" || request.method === "HEAD")) {
     return new Response(request.method === "HEAD" ? null : file, {
       headers: {
-        "Content-Type": contentType(path.endsWith("/") ? "index.html" : path),
-        // A package's module never changes at its path; the app's own files change with every edit.
+        "Content-Type": contentType(filePath),
         "Cache-Control": isVendored(path) ? "public, max-age=31536000, immutable" : "no-cache",
       },
     })

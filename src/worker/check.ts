@@ -1,8 +1,8 @@
 import { hook, ToolTask, type HookRegistration } from "@earendil-works/pi-durable"
-import { FILE_CHANGING_TOOLS } from "../tools"
-import type { SqliteFs } from "../vfs"
-import type { AppBuilder } from "./build"
-import type { LookProblem } from "./checker/look"
+import type { AppBuilder } from "./app/build"
+import type { LookProblem } from "./app/checker/look"
+import { FILE_CHANGING_TOOLS } from "./tools"
+import type { SqliteFs } from "./vfs"
 
 // After each change to the files, the agent learns whether the app still builds and whether its
 // code checks out (types and lint rules), so it fixes both before it calls the app done. Problems
@@ -44,7 +44,7 @@ async function report(builder: AppBuilder, fs: SqliteFs, told: Set<string>): Pro
 
   if (!build.ok) return `The app doesn't build now (fine if files it needs are still to come):\n${build.error}`
   // Loaded once something is checked: serving an app never needs it.
-  const { check } = await import("./checker/index")
+  const { check } = await import("./app/checker/index")
   const { problems, look, fixed } = check(await builder.checkSources())
 
   for (const [path, text] of fixed) await fs.writeAppFile(path, text)

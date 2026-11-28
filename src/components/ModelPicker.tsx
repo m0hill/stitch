@@ -1,6 +1,9 @@
-import { useEffect, useId, useRef, useState, type CSSProperties } from "react"
-import { inkStyle, type Ink } from "../lib/voice"
-import { modelOptions, paths, settingsFor, THINKING, type ModelOption, type Settings, type Thinking } from "../protocol"
+import { useEffect, useId, useState, type CSSProperties } from "react"
+import type { Ink } from "../brand"
+import { inkStyle } from "../lib/voice"
+import { fetchJson } from "../lib/http"
+import { modelOptions, paths, settingsFor, THINKING, THINKING_LEVELS, type ModelOption, type Settings, type Thinking } from "../protocol"
+import { usePopoverPlace } from "./ui"
 
 // Each model is printed in its own cut of Allo and its own ink, by its place in the list: the
 // first light and sharp, the next heavier and rounder. The thinking slider takes the model's ink,
@@ -16,22 +19,15 @@ const lookAt = (index: number) => LOOKS[index % LOOKS.length] ?? { ink: "orange"
 
 const cut = (index: number): CSSProperties => ({ fontWeight: lookAt(index).weight, "--rond": lookAt(index).rond })
 
-// SAFETY: Object.keys of a const object lists exactly its keys.
-const ALL = Object.keys(THINKING) as Thinking[]
+const step = (level: Thinking) => THINKING_LEVELS.indexOf(level)
 
-const step = (level: Thinking) => ALL.indexOf(level)
+/** How far along `levels` `thinking` is, as a percentage. */
+const fillOf = (levels: readonly Thinking[], thinking: Thinking) => (levels.length === 1 ? 100 : (levels.indexOf(thinking) / (levels.length - 1)) * 100)
 
 // Asked once per page load: what's on offer changes only when Stitch is redeployed or reconfigured.
 let loading: Promise<ModelOption[]> | undefined
 
-const loadOptions = () =>
-  (loading ??= fetch(paths.models).then(async (response) => {
-    const options: unknown = await response.json()
-
-    if (!modelOptions.check(options)) throw new Error(`${paths.models}: unexpected reply`)
-
-    return options
-  }))
+const loadOptions = () => (loading ??= fetchJson(paths.models, modelOptions))
 
 /** The models on offer, once they've loaded. */
 function useModelOptions(): ModelOption[] | undefined {
@@ -46,7 +42,7 @@ function useModelOptions(): ModelOption[] | undefined {
   return options
 }
 
-/** `settings` undefined means the default: the first model at medium thinking. */
+/** `settings` undefined means the default: the first model, at its own default level. */
 type Props = { settings: Settings | undefined; onChange: (settings: Settings) => void }
 
 /** The model that builds the app and how hard it thinks: a button that opens a panel. */
@@ -62,17 +58,13 @@ function Picker({ options, settings, onChange }: PickerProps) {
   const id = useId()
   const at = Math.max(0, options.findIndex((option) => option.id === settings.model))
   const model = options[at] ?? options[0]
-  const button = useRef<HTMLButtonElement>(null)
-  const [place, setPlace] = useState<CSSProperties>()
 
-  // The panel opens in the top layer, above the button, so it's placed by hand.
-  const onToggle = (event: React.ToggleEvent<HTMLDivElement>) => {
-    const rect = button.current?.getBoundingClientRect()
-
-    if (event.newState === "open" && rect !== undefined) {
-      setPlace({ bottom: innerHeight - rect.top + 10, right: Math.max(12, innerWidth - rect.right), top: "auto", left: "auto" })
-    }
-  }
+  const { button, style: place, onToggle } = usePopoverPlace((box) => ({
+    bottom: innerHeight - box.top + 10,
+    right: Math.max(12, innerWidth - box.right),
+    top: "auto",
+    left: "auto",
+  }))
 
   return (
     <>
@@ -137,7 +129,7 @@ type SliderProps = { levels: readonly Thinking[]; settings: Settings; onChange: 
 function ThinkingSlider({ levels, settings, onChange }: SliderProps) {
   const index = levels.indexOf(settings.thinking)
   const max = settings.thinking === "max"
-  const fill = levels.length === 1 ? 100 : (index / (levels.length - 1)) * 100
+  const fill = fillOf(levels, settings.thinking)
 
   return (
     <div className={`rounded-xl px-3.5 not-first:mt-1 pt-3 pb-3.5 transition-colors duration-500 ${max ? "bg-ink/20" : "bg-raised"}`}>
@@ -178,7 +170,7 @@ function ThinkingSlider({ levels, settings, onChange }: SliderProps) {
 
 /** The thinking level as a short filled track, for the button. */
 function Meter({ levels, settings }: { levels: readonly Thinking[]; settings: Settings }) {
-  const fill = levels.length === 1 ? 100 : (levels.indexOf(settings.thinking) / (levels.length - 1)) * 100
+  const fill = fillOf(levels, settings.thinking)
 
   return (
     <span aria-hidden className="relative h-1.5 w-7 overflow-hidden rounded-full bg-line">

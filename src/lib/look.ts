@@ -1,23 +1,21 @@
 import { snapdom } from "@zumer/snapdom"
-import { LOOK_DEVICES, parseAppError, paths, type LookRequest, type Looked } from "../protocol"
+import { LOOK, parseAppError, paths, type LookRequest, type Looked } from "../protocol"
 
 // The builder's eyes (look_at_app): the person's own browser loads a page of the app out of sight,
 // at the size asked for, waits for it to settle, and draws it to a picture with SnapDOM. Only a
 // browser can draw these apps: everything on screen comes from their JavaScript.
 
-const MAX_SCREENS = 3
-const MAX_ERRORS = 20
-const JPEG_QUALITY = 0.8
-const JPEG_PREFIX = "data:image/jpeg;base64,"
+const QUALITY = 0.8
+const DATA_PREFIX = `data:${LOOK.image.type};base64,`
 
-// Settled: no new requests for QUIET_MS, and at least MIN_MS after loading; at most MAX_MS.
+// Settled: no new requests for QUIET_MS, and at least MIN_MS after loading (at most LOOK.settleMs).
 const QUIET_MS = 600
 const MIN_MS = 800
-const MAX_MS = 8000
-const LOAD_TIMEOUT_MS = 15_000
 
 export async function lookAtApp(id: string, { page, device }: LookRequest): Promise<Looked> {
-  const { width, height } = LOOK_DEVICES[device]
+  // A tab out of sight draws nothing; another tab may be in sight.
+  if (document.visibilityState === "hidden") return { errors: [], problem: "The Stitch tab is in the background, where it can't draw." }
+  const { width, height } = LOOK.devices[device]
   const frame = document.createElement("iframe")
   const errors: string[] = []
 
@@ -25,7 +23,7 @@ export async function lookAtApp(id: string, { page, device }: LookRequest): Prom
   const onMessage = (event: MessageEvent) => {
     const message = event.source === frame.contentWindow ? parseAppError(event) : undefined
 
-    if (message !== undefined && errors.length < MAX_ERRORS) errors.push(message)
+    if (message !== undefined && errors.length < LOOK.errors) errors.push(message)
   }
 
   // On screen behind everything, not off it: browsers stop drawing frames they think can't be seen.
@@ -50,16 +48,18 @@ export async function lookAtApp(id: string, { page, device }: LookRequest): Prom
     frame.src = `${paths.preview(id)}${page.replace(/^\//, "")}`
     document.body.appendChild(frame)
 
-    if (!(await within(loaded, LOAD_TIMEOUT_MS))) return { errors, problem: "The page didn't finish loading." }
+    if (!(await within(loaded, LOOK.loadMs))) return { errors, problem: "The page didn't finish loading." }
     await settle(frame)
     const content = frame.contentDocument
 
     if (content === null) return { errors, problem: "The page couldn't be read." }
-    const shown = Math.min(content.documentElement.scrollHeight, height * MAX_SCREENS)
+    const shown = Math.min(content.documentElement.scrollHeight, height * LOOK.screens)
     const capture = await snapdom(content.documentElement, { dpr: 1, embedFonts: true, clip: { x: 0, y: 0, width, height: shown } })
     const canvas = await capture.toCanvas()
 
-    return { image: canvas.toDataURL("image/jpeg", JPEG_QUALITY).slice(JPEG_PREFIX.length), errors }
+    const image = canvas.toDataURL(LOOK.image.type, QUALITY).slice(DATA_PREFIX.length)
+
+    return image.length > LOOK.image.chars ? { errors, problem: "The picture came out too big to send." } : { image, errors }
   } catch (error) {
     return { errors, problem: `The picture couldn't be taken: ${error instanceof Error ? error.message : String(error)}` }
   } finally {
@@ -85,7 +85,7 @@ async function settle(frame: HTMLIFrameElement): Promise<void> {
   let requests = -1
   let quietSince = start
 
-  while (performance.now() - start < MAX_MS) {
+  while (performance.now() - start < LOOK.settleMs) {
     const now = performance.now()
     const count = frame.contentWindow?.performance.getEntriesByType("resource").length ?? 0
 

@@ -1,8 +1,7 @@
 import { DurableObject } from "cloudflare:workers"
 import { compile, str } from "@earendil-works/pi-schema"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
-import { createModels, type Models } from "@earendil-works/pi-ai/models"
-import { openaiProvider } from "@earendil-works/pi-ai/providers/openai"
+import type { Models } from "@earendil-works/pi-ai/models"
 import {
   configure,
   ConversationBusy,
@@ -18,8 +17,9 @@ import {
 } from "@earendil-works/pi-durable"
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite"
 import { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
-import { imageType, parseClientMessage, parseRoute, settingsFor, type ClientMessage, type ServerMessage, type AppFileText, type LookDevice, type LookRequest, type Looked } from "../protocol"
-import { appBindings, appDatabase, scratchDatabase } from "./app/database"
+import { contentType, isBinary } from "./app/layout"
+import { parseClientMessage, parseRoute, settingsFor, type ClientMessage, type ProjectState, type AppFileText, type LookDevice, type Looked, type ServerMessage, LOOK } from "../protocol"
+import { appDatabase, appRuntime, destroyAppData, type AppRuntime } from "./app/database"
 import { credentials } from "./auth"
 import { library } from "./library"
 import { ChatHistory, imagesOf, userContent } from "./chat"
@@ -28,25 +28,25 @@ import { Published, sites, type PublishResult } from "./publish"
 import { SYSTEM_PROMPT } from "./prompt"
 import { skillsSection } from "./skills"
 import { AppBuilder, type Build } from "./app/build"
-import { buildCheck } from "./app/check"
+import { buildCheck } from "./check"
 import { fromBase64, saveAttachments } from "./app/images"
 import { appTemplate } from "./app/template"
-import { agentChange, catalogue, modelRef, settingsOf, STREAM } from "./models"
+import { agentChange, catalogue, defaultSettings, modelRef, providerModels, settingsOf, STREAM } from "./models"
 import { ProjectTitle } from "./title"
 import { builderTools } from "./tools"
-import { location, Timing } from "./timing"
+import { Timing } from "./timing"
+import { Turns } from "./turns"
 import { APP_ROOT, SqliteFs } from "./vfs"
 
 const context = BACKGROUND_CONTEXT
 
-/** What fetch() keeps with each socket. */
+// What fetch() keeps with each socket.
 const projectIds = compile(str())
 
 const HEARTBEAT_MS = 60_000
 
-const LOOK_TIMEOUT_MS = 30_000
 const NOBODY_LOOKING = "No one has this app open in Stitch right now, so there's no browser to look with. Carry on without looking."
-const NO_ANSWER = "The browser didn't answer in time (a Stitch tab in the background can't draw). Carry on without looking."
+const NO_ANSWER = "The browser didn't answer in time. Carry on without looking."
 
 type Agent = { harness: Harness; root: Conversation; models: Models }
 
@@ -61,11 +61,11 @@ export class ProjectDO extends DurableObject<Env> {
   readonly #published: Promise<Published>
   #agent: Promise<Agent> | undefined
   #watching: Promise<ConversationWatch> | undefined
-  #last: ServerMessage | undefined
+  #last: ProjectState | undefined
   // Looks the builder waits on, by request id.
   readonly #looks = new Map<string, (looked: Looked) => void>()
   // Messages are handled in the order they came: a new project's settings go before its first prompt.
-  #messages: Promise<unknown> = Promise.resolve()
+  readonly #messages = new Turns()
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
@@ -92,8 +92,7 @@ export class ProjectDO extends DurableObject<Env> {
 
       if (current === null || current > fallback) await this.ctx.storage.setAlarm(fallback)
 
-      const models = createModels({ credentials: credentials(this.env) })
-      models.setProvider(openaiProvider())
+      const models = providerModels(credentials(this.env))
       const fs = await this.#fs
       const registry = createRegistry()
       registry.install(
@@ -101,8 +100,8 @@ export class ProjectDO extends DurableObject<Env> {
           name: "builder",
           tools: builderTools(
             fs,
-            appDatabase(this.env, this.#id),
-            async (request) => this.#serve(await this.#builder, request, new URL(request.url).pathname, "try"),
+            appDatabase(this.env, this.#id, "preview"),
+            async (request) => this.#serve(request, new URL(request.url).pathname, "try"),
             (page, device) => this.#look(page, device),
           ),
           hooks: [buildCheck(await this.#builder, fs)],
@@ -116,7 +115,7 @@ export class ProjectDO extends DurableObject<Env> {
           models,
           registry,
           conversationCreated: (tx, conversation) =>
-            configure(tx, conversation.id, { ...agentChange(settingsFor(catalogue(this.env))), cwd: APP_ROOT }),
+            configure(tx, conversation.id, { ...agentChange(defaultSettings(this.env)), cwd: APP_ROOT }),
           env: () => fs,
           onWake: (wake) => void this.#arm(wake).catch(() => this.ctx.abort("Alarm write failed")),
           onReport: (report) => console.error("harness report", report.kind, report.error),
@@ -198,11 +197,11 @@ export class ProjectDO extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client })
   }
 
-  /** The app's files for the code view: each text file with its text, pictures by path alone. */
+  /** The app's files for the code view: each text file with its text, the rest (pictures, fonts) by path alone. */
   async files(): Promise<AppFileText[]> {
     const decoder = new TextDecoder()
 
-    return (await (await this.#fs).appContents()).map(({ path, data }) => ({ path, text: imageType(path) === undefined ? decoder.decode(data) : null }))
+    return (await (await this.#fs).appContents()).map(({ path, data }) => ({ path, text: isBinary(path) ? null : decoder.decode(data) }))
   }
 
   /** An image the person attached, as ChatHistory links it (paths.image). */
@@ -222,20 +221,17 @@ export class ProjectDO extends DurableObject<Env> {
     })
   }
 
-  /** One of the app's files, for the code view (paths.file). */
+  /** A file of the app that isn't text, for the code view (paths.file). */
   async file(path: string): Promise<Response> {
-    const data = await (await this.#fs).appFile(path)
+    const data = isBinary(path) ? await (await this.#fs).appFile(path) : undefined
 
-    if (data === undefined) return new Response("Not found", { status: 404 })
-
-    return new Response(data, { headers: { "Content-Type": imageType(path) ?? "text/plain; charset=utf-8" } })
+    return data === undefined ? new Response("Not found", { status: 404 }) : new Response(data, { headers: { "Content-Type": contentType(path) } })
   }
 
   async preview(request: Request, path: string): Promise<Response> {
     const timing = new Timing()
-    const response = await this.#serve(await this.#builder, request, path, "preview")
+    const response = await this.#serve(request, path, "preview")
     timing.step("project")
-    timing.note("project-at", await location())
 
     return timing.apply(response)
   }
@@ -257,27 +253,27 @@ export class ProjectDO extends DurableObject<Env> {
     await this.#sendPublished()
   }
 
-  /** Deletes the app: stops its run, frees its address, and wipes its data and everything here. */
-  async destroy(): Promise<void> {
+  /**
+   * Deletes the app, `projectId` being its id in the library: stops its run, frees its address,
+   * and wipes its data, its library entry and everything here.
+   */
+  async destroy(projectId: string): Promise<void> {
     const agent = await this.#agent
 
     if (agent !== undefined) await agent.root.abort(context)
     await (await this.#published).unpublish()
-    await appDatabase(this.env, this.#id).destroy()
-    await appDatabase(this.env, scratchDatabase(this.#id)).destroy()
+    await destroyAppData(this.env, this.#id)
+    await library(this.env).remove(projectId)
 
     for (const socket of this.ctx.getWebSockets()) socket.close(1000, "Deleted")
     await this.ctx.storage.deleteAlarm()
     await this.ctx.storage.deleteAll()
   }
 
-  // The preview and the published app share the app's database; the builder's tries get a scratch
-  // one, so trying a route never touches the person's data. Each names its own code in the loader.
-  async #serve(builder: AppBuilder, request: Request, path: string, kind: "preview" | "try"): Promise<Response> {
-    const database = kind === "try" ? scratchDatabase(this.#id) : this.#id
-    const app = { build: await builder.build(), loader: this.env.LOADER, name: `${this.#id}:${kind}`, env: appBindings(this.ctx, database) }
+  async #serve(request: Request, path: string, runtime: Exclude<AppRuntime, "site">): Promise<Response> {
+    const build = await (await this.#builder).build()
 
-    return await serveApp(app, request, path)
+    return await serveApp({ build, loader: this.env.LOADER, ...appRuntime(this.ctx, this.#id, runtime) }, request, path)
   }
 
   // Publishing doesn't change the conversation, so it reaches the browsers here.
@@ -286,7 +282,7 @@ export class ProjectDO extends DurableObject<Env> {
   }
 
   // For what changes outside the conversation, which the watch doesn't see.
-  #update(change: Partial<ServerMessage>): void {
+  #update(change: Partial<ProjectState>): void {
     if (this.#last === undefined) return this.#follow()
     this.#last = { ...this.#last, ...change }
     this.#send(this.ctx.getWebSockets())
@@ -300,9 +296,7 @@ export class ProjectDO extends DurableObject<Env> {
 
     // Answers a look the builder is waiting on mid-run, so it can't queue behind that run's messages.
     if (message.type === "looked") return this.#looks.get(message.id)?.(message.looked)
-    const handled = this.#messages.then(() => this.#handle(message, project))
-    this.#messages = handled.catch(() => undefined)
-    await handled
+    await this.#messages.take(() => this.#handle(message, project))
   }
 
   async #handle(message: ClientMessage, project: string): Promise<void> {
@@ -312,7 +306,8 @@ export class ProjectDO extends DurableObject<Env> {
       if (message.type === "prompt") {
         const title = await this.#title
         const list = library(this.env)
-        await title.nameFrom(message.text, models, modelRef(settingsFor(catalogue(this.env)).model), () => {
+        // Named by the default model, not the project's: a title is a small job.
+        await title.nameFrom(message.text, models, modelRef(defaultSettings(this.env).model), () => {
           this.#update({ title: title.value })
           void list.touch(project, title.value)
         })
@@ -414,6 +409,7 @@ export class ProjectDO extends DurableObject<Env> {
   // every file change reaches the browsers here.
   async #render(history: ChatHistory, view: ConversationView): Promise<void> {
     this.#last = {
+      type: "state",
       title: (await this.#title).value,
       settings: settingsOf(view, catalogue(this.env)),
       chat: await history.state(view, context),
@@ -424,49 +420,58 @@ export class ProjectDO extends DurableObject<Env> {
   }
 
   // Has the person's open builder pages look at the app (lib/look.ts): a browser is what draws it.
-  // The first answer counts; with none open, or none answering, the builder carries on without.
+  // The first picture counts; with no page open, or none drawing it, the builder carries on without.
   async #look(page: string, device: LookDevice): Promise<Looked> {
     const sockets = this.ctx.getWebSockets()
 
     if (sockets.length === 0) return { errors: [], problem: NOBODY_LOOKING }
     const id = crypto.randomUUID()
+    let timer: ReturnType<typeof setTimeout> | undefined
 
     const looked = new Promise<Looked>((resolve) => {
-      this.#looks.set(id, resolve)
-      setTimeout(() => resolve({ errors: [], problem: NO_ANSWER }), LOOK_TIMEOUT_MS)
+      const unanswered: Looked[] = []
+
+      // Without a picture from any page, every page's reason.
+      this.#looks.set(id, (answer) => {
+        unanswered.push(answer)
+
+        if (answer.image !== undefined) return resolve(answer)
+
+        if (unanswered.length < sockets.length) return
+        const problems = new Set(unanswered.flatMap(({ problem }) => (problem === undefined ? [] : [problem])))
+        resolve({ errors: unanswered.flatMap(({ errors }) => errors).slice(0, LOOK.errors), problem: [...problems].join(" ") })
+      })
+
+      timer = setTimeout(() => resolve({ errors: [], problem: NO_ANSWER }), LOOK.answerMs)
     })
 
-    const request = JSON.stringify({ type: "look", id, page, device } satisfies LookRequest)
-
-    for (const socket of sockets) {
-      try {
-        socket.send(request)
-      } catch {
-        // Closing: another may answer.
-      }
-    }
+    broadcast(sockets, { type: "look", id, page, device })
 
     try {
       return await looked
     } finally {
+      clearTimeout(timer)
       this.#looks.delete(id)
     }
   }
 
   #send(sockets: WebSocket[]): void {
-    if (this.#last === undefined) return
-    const text = JSON.stringify(this.#last)
-
-    for (const socket of sockets) {
-      try {
-        socket.send(text)
-      } catch {
-        // Closing: its close event cleans up.
-      }
-    }
+    if (this.#last !== undefined) broadcast(sockets, this.#last)
   }
 
   #closeSockets(): void {
     for (const socket of this.ctx.getWebSockets()) socket.close(1012, "Restarting")
+  }
+}
+
+function broadcast(sockets: WebSocket[], message: ServerMessage): void {
+  const text = JSON.stringify(message)
+
+  for (const socket of sockets) {
+    try {
+      socket.send(text)
+    } catch {
+      // Closing: its close event cleans up.
+    }
   }
 }

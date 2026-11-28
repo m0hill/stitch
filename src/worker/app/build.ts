@@ -1,10 +1,11 @@
 import type { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
 import { compile, map, obj, opt, str } from "@earendil-works/pi-schema"
 import { transform } from "sucrase"
-import { APP_ERROR, imageType } from "../../protocol"
-import { APP_LAYOUT } from "./layout"
-import { importsOf, PackageError, Packages, rewrite, staticImportsOf, VENDOR, type Manifest, type Mode, type Side } from "./packages/packages"
-import { folderOf, normalize, relativePath } from "./packages/paths"
+import { APP_ERROR } from "../../protocol"
+import { APP_LAYOUT, isAsset, isBinary, outputPath, publicUrl } from "./layout"
+import { folderOf, importsOf, isBuiltIn, normalize, relativePath, rewrite, staticImportsOf } from "./packages/modules"
+import { PackageError, Packages, VENDOR, type Manifest, type Mode } from "./packages/packages"
+import type { Side } from "./packages/prebuilt"
 
 // Turns the app's files (laid out as APP_LAYOUT) into what the preview serves, without bundling:
 // each source file becomes JavaScript on its own (Sucrase strips the types, in milliseconds and
@@ -23,7 +24,7 @@ export type AppBuild = {
 }
 
 /** The app's server as the loader takes it. */
-export type AppServer = {
+type AppServer = {
   /** Changes only when the server's code does, so editing the page keeps it running. */
   version: string
   mainModule: string
@@ -39,8 +40,8 @@ export type AppSource = {
 
 type Module = { text: string; code: string }
 
-/** The app's files by path: text, and pictures (served as they are). */
-type AppFiles = { texts: ReadonlyMap<string, string>; images: ReadonlyMap<string, Uint8Array<ArrayBuffer>> }
+/** The app's files by path: text, and bytes (pictures, fonts, sounds), served as they are. */
+type AppFiles = { texts: ReadonlyMap<string, string>; binaries: ReadonlyMap<string, Uint8Array<ArrayBuffer>> }
 
 const decoder = new TextDecoder()
 
@@ -88,33 +89,31 @@ export class AppBuilder {
 
   async #files(): Promise<AppFiles> {
     const texts = new Map<string, string>()
-    const images = new Map<string, Uint8Array<ArrayBuffer>>()
+    const binaries = new Map<string, Uint8Array<ArrayBuffer>>()
 
     for (const { path, data } of await this.#source.appContents()) {
-      if (imageType(path) === undefined) texts.set(path, decoder.decode(data))
-      else images.set(path, data)
+      if (isBinary(path)) binaries.set(path, data)
+      else texts.set(path, decoder.decode(data))
     }
 
-    return { texts, images }
+    return { texts, binaries }
   }
 
   async #make(version: string): Promise<Build> {
     try {
-      const { texts, images } = await this.#files()
+      const { texts, binaries } = await this.#files()
       const manifest = manifestOf(texts)
       const page = await this.#side(texts, manifest, "page")
       const server = await this.#side(texts, manifest, "server")
       const served = new Map<string, string | Uint8Array<ArrayBuffer>>()
-      const publicPath = (path: string) => `/${path.slice(APP_LAYOUT.public.length)}`
-
       const preloads = loadedWith(page, outputPath(APP_LAYOUT.client))
 
       for (const [path, text] of texts) {
         if (path === APP_LAYOUT.page) served.set(`/${path}`, withPageHead(text, preloads))
-        else if (path.startsWith(APP_LAYOUT.public)) served.set(publicPath(path), text)
+        else if (path.startsWith(APP_LAYOUT.public)) served.set(publicUrl(path), text)
       }
 
-      for (const [path, data] of images) if (path.startsWith(APP_LAYOUT.public)) served.set(publicPath(path), data)
+      for (const [path, data] of binaries) if (path.startsWith(APP_LAYOUT.public)) served.set(publicUrl(path), data)
 
       for (const [path, code] of page) served.set(`/${path}`, code)
       const main = outputPath(APP_LAYOUT.server)
@@ -222,31 +221,29 @@ export class AppBuilder {
 const manifests = compile(obj({ dependencies: opt(map(str())), devDependencies: opt(map(str())) }, { open: true }))
 
 function manifestOf(texts: ReadonlyMap<string, string>): Manifest {
-  const text = texts.get("package.json")
+  const text = texts.get(APP_LAYOUT.manifest)
 
-  if (text === undefined) throw new BuildError("package.json is missing.")
+  if (text === undefined) throw new BuildError(`${APP_LAYOUT.manifest} is missing.`)
   let parsed: unknown
 
   try {
     parsed = JSON.parse(text)
   } catch (error) {
-    throw new BuildError(`package.json isn't valid JSON: ${error instanceof Error ? error.message : String(error)}`)
+    throw new BuildError(`${APP_LAYOUT.manifest} isn't valid JSON: ${error instanceof Error ? error.message : String(error)}`)
   }
 
-  if (!manifests.check(parsed)) throw new BuildError("package.json's dependencies should map package names to versions.")
+  if (!manifests.check(parsed)) throw new BuildError(`${APP_LAYOUT.manifest}'s dependencies should map package names to versions.`)
 
   return { dependencies: parsed.dependencies ?? {}, devDependencies: parsed.devDependencies ?? {} }
 }
 
-const isBuiltIn = (specifier: string) => specifier.startsWith("node:") || specifier.startsWith("cloudflare:")
-
 // Imports the browser can't load or the build can't serve, with what to do instead.
 function specifierProblem(specifier: string, side: Side): string | undefined {
   if (/\.(css|scss|sass|less)$/.test(specifier)) {
-    return `stylesheets can't be imported: put the CSS in ${APP_LAYOUT.public}styles.css (index.html links it).`
+    return `stylesheets can't be imported: put the CSS in ${APP_LAYOUT.stylesheet} (${APP_LAYOUT.page} links it).`
   }
 
-  if (/\.(svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|mp3|mp4|wav|txt|md)$/.test(specifier)) {
+  if (isAsset(specifier)) {
     return `files can't be imported: put it in ${APP_LAYOUT.public} and use its path ("./name.svg").`
   }
 
@@ -267,9 +264,6 @@ function resolve(files: ReadonlyMap<string, unknown>, folder: string, specifier:
 
   return undefined
 }
-
-// "src/lib/db.ts" → "lib/db.js"; JSON keeps its name ("data.json.js") beside a same-named module.
-const outputPath = (path: string) => path.replace(/^src\//, "").replace(/\.json$/, ".json.js").replace(/\.(tsx?|jsx?)$/, ".js")
 
 async function digest(modules: Record<string, string>): Promise<string> {
   const text = JSON.stringify(Object.entries(modules).sort(([a], [b]) => a.localeCompare(b)))

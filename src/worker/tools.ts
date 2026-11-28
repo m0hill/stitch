@@ -1,9 +1,10 @@
 import type { ToolCall } from "@earendil-works/pi-ai"
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable"
 import { createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools"
-import { compile, obj, oneOf, opt, str } from "@earendil-works/pi-schema"
-import { LOOK_DEVICES, type LookDevice, type Looked, type Step } from "../protocol"
-import { DATABASE_TOOL, databaseTool, type AppDataDO } from "./app/database"
+import { arr, compile, nul, num, obj, oneOf, opt, str, union } from "@earendil-works/pi-schema"
+import { LOOK, LOOK_DEVICES, type LookDevice, type Looked, type Step } from "../protocol"
+import type { AppDataDO } from "./app/database"
+import { APP_LAYOUT } from "./app/layout"
 import { SKILL_TOOL, skillTool } from "./skills"
 import { APP_ROOT, type SqliteFs } from "./vfs"
 
@@ -12,6 +13,8 @@ const writeTool = createWriteTool()
 const editTool = createEditTool()
 
 export const LIST_FILES = "list_files"
+
+export const DATABASE_TOOL = "database"
 
 export const CALL_SERVER = "call_server"
 
@@ -31,28 +34,30 @@ export const builderTools = (
   look: (page: string, device: LookDevice) => Promise<Looked>,
 ): ToolRegistration[] => [readTool, writeTool, editTool, listFilesTool(fs), databaseTool(database), callServerTool(serve), lookTool(look), skillTool]
 
-type Named = { file: string; skill: string; device: string }
+// The arguments the chat names a step by. They stream in, so until one is whole it may be missing
+// or empty, and the step shows without its target.
+const filled = opt(str({ minLength: 1 }))
+const named = compile(obj({ path: filled, name: filled, device: filled }, { open: true }))
 
-// How the chat shows each tool's calls.
-const STEPS = new Map<string, (args: Named) => Step>([
-  [readTool.name, ({ file }) => ({ action: "look", target: file })],
-  [LIST_FILES, () => ({ action: "look", target: "" })],
-  [writeTool.name, ({ file }) => ({ action: "write", target: file })],
-  [editTool.name, ({ file }) => ({ action: "change", target: file })],
-  [DATABASE_TOOL, () => ({ action: "data", target: "" })],
-  [CALL_SERVER, ({ file }) => ({ action: "try", target: file })],
+type Named = { path?: string | undefined; name?: string | undefined; device?: string | undefined }
+
+const inApp = (path: string | undefined) => path?.replace(new RegExp(`^${APP_ROOT}/`), "")
+
+// How the chat shows each tool's calls (steps.ts).
+const STEP_OF_TOOL = new Map<string, (args: Named) => Step>([
+  [readTool.name, ({ path }) => ({ action: "look", target: inApp(path) })],
+  [LIST_FILES, () => ({ action: "look" })],
+  [writeTool.name, ({ path }) => ({ action: "write", target: inApp(path) })],
+  [editTool.name, ({ path }) => ({ action: "change", target: inApp(path) })],
+  [DATABASE_TOOL, () => ({ action: "data" })],
+  [CALL_SERVER, ({ path }) => ({ action: "try", target: path })],
   [LOOK_AT_APP, ({ device }) => ({ action: "see", target: device })],
-  [SKILL_TOOL, ({ skill }) => ({ action: "learn", target: skill })],
+  [SKILL_TOOL, ({ name }) => ({ action: "learn", target: name })],
 ])
-
-// Partial while the arguments stream in.
-const named = compile(obj({ path: opt(str()), name: opt(str()), device: opt(str()) }, { open: true }))
 
 /** A tool call as the chat shows it. */
 export function stepOf(name: string, args: ToolCall["arguments"]): Step | undefined {
-  const { path = "", name: skill = "", device = "" } = named.check(args) ? args : {}
-
-  return STEPS.get(name)?.({ file: path.replace(new RegExp(`^${APP_ROOT}/`), ""), skill, device })
+  return STEP_OF_TOOL.get(name)?.(named.check(args) ? args : {})
 }
 
 const listFilesTool = (fs: SqliteFs) =>
@@ -72,13 +77,50 @@ const listFilesTool = (fs: SqliteFs) =>
     },
   })
 
+const MAX_ROWS = 50
+
+const databaseTool = (db: DurableObjectStub<AppDataDO>) =>
+  defineTool({
+    name: DATABASE_TOOL,
+    description: `Run SQL (SQLite) on the app's database, the one ${APP_LAYOUT.server} reaches as c.env.DB. Use it to create or change tables and to check data. Without sql, lists the tables with their columns and row counts.`,
+    parameters: obj(
+      {
+        sql: opt(str({ description: "One SQL statement. Use ? for values." })),
+        params: opt(arr(union([str(), num(), nul()]), { description: "Values for the ?s, in order." })),
+      },
+      { open: true },
+    ),
+    execute: async ({ sql, params }) => {
+      if (sql === undefined) {
+        const tables = await db.schema()
+
+        const text =
+          tables.length === 0
+            ? "The database has no tables yet."
+            : tables.map((table) => `${table.sql};  -- ${table.rows} rows`).join("\n")
+
+        return { output: [{ type: "text", text }] }
+      }
+
+      const { rows, changes } = await db.query(sql, params ?? [])
+      const shown = rows.slice(0, MAX_ROWS)
+
+      const text =
+        rows.length === 0
+          ? `OK. ${changes} rows changed.`
+          : `${JSON.stringify(shown, null, 1)}${rows.length > shown.length ? `\n(${rows.length - shown.length} more rows)` : ""}`
+
+      return { output: [{ type: "text", text }] }
+    },
+  })
+
 const MAX_REPLY = 4000
 
 const callServerTool = (serve: (request: Request) => Promise<Response>) =>
   defineTool({
     name: CALL_SERVER,
     description:
-      "Send a request to the app's server (src/server.ts) as its page would, and see the reply: its status and body. It runs on a scratch copy of the database that starts empty, so the person's data is never touched.",
+      `Send a request to the app's server (${APP_LAYOUT.server}) as its page would, and see the reply: its status and body. It runs on a scratch copy of the database that starts empty, so the person's data is never touched.`,
     parameters: obj(
       {
         method: opt(oneOf(["GET", "POST", "PUT", "PATCH", "DELETE"])),
@@ -104,17 +146,17 @@ const lookTool = (look: (page: string, device: LookDevice) => Promise<Looked>) =
   defineTool({
     name: LOOK_AT_APP,
     description:
-      "See a page of the app the way the person sees it: a screenshot from a real browser (the whole page, up to three screens tall), with any errors the page reported while it loaded. It shows the person's real data.",
+      `See a page of the app the way the person sees it: a screenshot from a real browser (the whole page, up to ${LOOK.screens} screens tall), with any errors the page reported while it loaded. It shows the person's real data.`,
     parameters: obj(
       {
-        device: oneOf(["desktop", "phone"], { description: `desktop is ${LOOK_DEVICES.desktop.width}px wide, phone ${LOOK_DEVICES.phone.width}px.` }),
+        device: oneOf(LOOK_DEVICES, { description: LOOK_DEVICES.map((device) => `${device} is ${LOOK.devices[device].width}px wide`).join(", ") }),
         page: opt(str({ description: 'The page\'s path with its query, "/" by default.' })),
       },
       { open: true },
     ),
     execute: async ({ device, page = "/" }) => {
       const { image, errors, problem } = await look(page, device)
-      const { width, height } = LOOK_DEVICES[device]
+      const { width, height } = LOOK.devices[device]
 
       const lines = [
         `${page} on ${device} (${width}×${height}).`,
@@ -125,7 +167,7 @@ const lookTool = (look: (page: string, device: LookDevice) => Promise<Looked>) =
       return {
         output: [
           { type: "text", text: lines.join("\n") },
-          ...(image === undefined ? [] : [{ type: "image" as const, data: image, mimeType: "image/jpeg" }]),
+          ...(image === undefined ? [] : [{ type: "image" as const, data: image, mimeType: LOOK.image.type }]),
         ],
       }
     },

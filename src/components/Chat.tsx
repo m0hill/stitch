@@ -1,35 +1,12 @@
 import { Markdown } from "@pierre/words/react"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { ChevronRight } from "lucide-react"
-import { INKS, inkStyle } from "../lib/voice"
+import { inkAt, inkStyle } from "../lib/voice"
+import { STEPS } from "../steps"
 import { paths, type ChatItem, type ChatState, type Settings, type Step } from "../protocol"
 import { Composer, EMPTY_DRAFT, type Draft } from "./Composer"
 import { ModelPicker } from "./ModelPicker"
 import { buttonClass } from "./ui"
-
-// The builder's steps in words: `doing` names the file it's on, `done` the files it was on (labels
-// as they're to be shown, a name or a full path).
-const ACTIONS: Record<Step["action"], { doing: (target: string) => string; done: (labels: string[]) => string }> = {
-  look: {
-    doing: (target) => (target === "" ? "Looking around" : `Looking at ${name(target)}`),
-    done: (labels) => (labels.length === 0 ? "Looked around" : `Looked at ${files(labels)}`),
-  },
-  write: { doing: (target) => `Writing ${name(target) || "a file"}`, done: (labels) => `Wrote ${files(labels)}` },
-  change: { doing: (target) => `Changing ${name(target) || "a file"}`, done: (labels) => `Changed ${files(labels)}` },
-  data: { doing: () => "Working on the data", done: () => "Worked on the data" },
-  try: {
-    doing: (target) => `Trying ${target || "the app"}`,
-    done: (labels) => (labels.length === 1 ? `Tried ${labels[0]}` : `Tried ${labels.length} things`),
-  },
-  see: {
-    doing: (target) => `Looking at the app${target === "" ? "" : ` on ${target}`}`,
-    done: (labels) => (labels.length === 0 ? "Looked at the app" : `Looked at the app on ${labels.join(" and ")}`),
-  },
-  learn: { doing: (target) => `Reading up on ${target}`, done: (labels) => `Read up on ${labels.join(", ")}` },
-}
-
-const name = (path: string) => path.slice(path.lastIndexOf("/") + 1)
-const files = (labels: string[]) => (labels.length === 1 ? (labels[0] ?? "") : `${labels.length} files`)
 
 /** What a run of steps came to, by action in the order each first happened. */
 function summary(steps: Step[]): string {
@@ -38,11 +15,11 @@ function summary(steps: Step[]): string {
   for (const step of steps) {
     const seen = targets.get(step.action) ?? new Set()
 
-    if (step.target !== "") seen.add(step.target)
+    if (step.target !== undefined) seen.add(step.target)
     targets.set(step.action, seen)
   }
 
-  return [...targets].map(([action, seen]) => ACTIONS[action].done([...seen].map(name))).join(" · ")
+  return [...targets].map(([action, seen]) => STEPS[action].done([...seen].map((target) => STEPS[action].short?.(target) ?? target))).join(" · ")
 }
 
 function Steps({ steps }: { steps: Step[] }) {
@@ -55,7 +32,7 @@ function Steps({ steps }: { steps: Step[] }) {
       <ul className="mt-1 ml-[5px] flex flex-col gap-0.5 border-l border-border pl-3.5">
         {steps.map((step, index) => (
           <li key={index} className="break-all">
-            {ACTIONS[step.action].done(step.target === "" ? [] : [step.target])}
+            {STEPS[step.action].done(step.target === undefined ? [] : [step.target])}
           </li>
         ))}
       </ul>
@@ -97,10 +74,10 @@ function Working({ retrying, step }: { retrying: boolean; step: Step | undefined
     return () => clearInterval(timer)
   }, [])
 
-  const words = retrying ? "Lost the thread, trying again" : step === undefined ? DOING[index] : ACTIONS[step.action].doing(step.target)
+  const words = retrying ? "Lost the thread, trying again" : step === undefined ? DOING[index] : STEPS[step.action].doing(step.target)
 
   return (
-    <p style={inkStyle(INKS[index % INKS.length] ?? "orange")} className="flex items-center gap-2.5 text-ink-text transition-colors duration-500">
+    <p style={inkStyle(inkAt(index))} className="flex items-center gap-2.5 text-ink-text transition-colors duration-500">
       <span className="size-2 shrink-0 animate-pulse rounded-full bg-ink transition-colors duration-500" />
       <span key={words} className="writing-dots animate-rise font-medium">
         {words}

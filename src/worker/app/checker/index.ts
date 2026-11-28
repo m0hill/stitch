@@ -3,6 +3,7 @@ import reactHooks from "eslint-plugin-react-hooks"
 import { Linter } from "eslint/universal"
 import tsrs from "../../../../vendor/tsrs/tsrs.wasm?module"
 import { APP_LAYOUT } from "../layout"
+import { DECLARATION, NODE_MODULES, TARGET } from "../packages/prebuilt"
 import antiSlop from "./anti-slop/index"
 import { fixLook, lookProblems, type LookProblem } from "./look"
 import { appParser } from "./parser"
@@ -22,11 +23,11 @@ const MAX_PROBLEMS = 30
 const COMPILER_ARGS = [
   "--noEmit",
   "--strict",
-  "--target", "es2022",
+  "--target", TARGET,
   "--module", "esnext",
   "--moduleResolution", "bundler",
   "--jsx", "react-jsx",
-  "--lib", "es2022,dom,dom.iterable",
+  "--lib", `${TARGET},dom,dom.iterable`,
   "--types", "",
   "--skipLibCheck",
   "--isolatedModules",
@@ -60,7 +61,7 @@ export function check(sources: Sources): Checked {
     if (after !== before) fixed.set(path, after)
   }
 
-  const appFiles = new Map([...sources].flatMap(([path, text]) => (path.startsWith("node_modules/") ? [] : [[path, fixed.get(path) ?? text] as const])))
+  const appFiles = new Map([...sources].flatMap(([path, text]) => (path.startsWith(NODE_MODULES) ? [] : [[path, fixed.get(path) ?? text] as const])))
 
   return {
     problems:
@@ -76,7 +77,7 @@ function typeErrors(sources: Sources): string[] {
   const files: Record<string, string> = {}
 
   for (const [path, text] of sources) {
-    if (isSource(path) || (path.startsWith("node_modules/") && /(\.d\.[cm]?ts|package\.json)$/.test(path))) files[`${ROOT}/${path}`] = text
+    if (isSource(path) || (path.startsWith(NODE_MODULES) && DECLARATION.test(path))) files[`${ROOT}/${path}`] = text
   }
 
   const roots = [...sources.keys()].flatMap((path) => (isSource(path) ? [`${ROOT}/${path}`] : []))
@@ -114,12 +115,16 @@ function flatten(diagnostic: Diagnostic, depth: number): string {
 
 const linter = new Linter({ configType: "flat" })
 
-const PLUGINS = {
+const ANTI_SLOP = withoutOptionChecks(
   // SAFETY: an ESLint plugin at runtime (eslintCompatPlugin adds `create`). oxlint's context type
   // still lists methods ESLint 10 removed (getFilename, getSourceCode…), so the types don't
   // overlap; none of the rules calls them (checked when the rules were copied).
   // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- two libraries' plugin types, bridged once
-  "anti-slop": withoutOptionChecks(antiSlop as unknown as ESLintPlugin),
+  antiSlop as unknown as ESLintPlugin,
+)
+
+const PLUGINS = {
+  "anti-slop": ANTI_SLOP,
   "react-hooks": withoutOptionChecks(reactHooks),
   app: reactRules,
 }
@@ -150,23 +155,7 @@ const LINT_CONFIG: Linter.Config[] = [
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
       "app/no-banned-hooks": "error",
-      "anti-slop/no-array-filter-map": "error",
-      "anti-slop/no-reduce-accumulator-copy": "error",
-      "anti-slop/no-chained-type-assertions": "error",
-      "anti-slop/no-conditional-empty-object-spread": "error",
-      "anti-slop/no-known-value-widening": "error",
-      "anti-slop/no-object-parameters": "error",
-      "anti-slop/no-reflect-apply": "error",
-      "anti-slop/no-reflect-get": "error",
-      "anti-slop/no-runtime-typeof": "error",
-      "anti-slop/no-shape-in-symbol-names": "error",
-      "anti-slop/no-unknown-parameters": "error",
-      "anti-slop/no-unknown-returns": "error",
-      "anti-slop/no-unknown-type-aliases": "error",
-      "anti-slop/no-unsafe-dictionary-type": "error",
-      "anti-slop/no-widen-then-assert": "error",
-      "anti-slop/require-readable-spacing": "error",
-      "anti-slop/require-safety-comment-for-type-assertion": "error",
+      ...Object.fromEntries(Object.keys(ANTI_SLOP.rules ?? {}).map((name) => [`anti-slop/${name}`, "error" as const])),
     },
   },
 ]

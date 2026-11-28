@@ -2,7 +2,7 @@ import type { Rule } from "eslint"
 import { APP_LAYOUT } from "../layout"
 
 // How apps hold state, as lint rules: each message says what to do instead, since the agent fixes
-// whatever the checker reports. APP_PROMPT and the template's helpers (APP_LAYOUT.lib) follow them.
+// whatever the checker reports. The builder prompt (worker/prompt.ts) and the template's helpers (APP_LAYOUT.lib) follow them.
 
 const NO_STATE =
   `useState isn't used in these apps. Work the value out from props and other values while rendering. Hold what can't be worked out with useReducer, or in a store (${APP_LAYOUT.lib.store}) when several components share it. For a form, read its fields when it's submitted (new FormData(form)) instead of mirroring each input.`

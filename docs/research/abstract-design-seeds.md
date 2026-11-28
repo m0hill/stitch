@@ -2,7 +2,7 @@
 
 Question: what kind of random seed best pushes a small, cheap model (Luna) away from the average "generated app" and toward varied, good UI?
 
-Context: `src/worker/direction.ts` deals a theme (6 colors and 2 fonts, written into `index.html` by code), a discipline sentence, a shape style and a signature element. In evals, variety came out mostly as color. Layouts and copy still converge.
+Context, when this was researched: `src/worker/direction.ts` (since removed) dealt a theme (6 colors and 2 fonts, written into `index.html` by code), a discipline sentence, a shape style and a signature element. In evals, variety came out mostly as color. Layouts and copy still converge.
 
 Researched 2026-11-27. "Evidence" means a measured result in a paper. "Practice" means a tool's or practitioner's documented approach, with no measurement behind it.
 

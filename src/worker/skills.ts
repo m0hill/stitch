@@ -37,8 +37,9 @@ export const skillTool = defineTool({
   description: "Load a skill's instructions by name.",
   parameters: obj({ name: oneOf(SKILLS.map((skill) => skill.name)) }, { open: true }),
   execute: async ({ name }) => {
-    const skill = SKILLS.find((candidate) => candidate.name === name)
+    // The parameter's schema allows only their names.
+    const body = SKILLS.find((candidate) => candidate.name === name)?.body ?? ""
 
-    return { output: [{ type: "text", text: skill?.body ?? `No skill named ${name}.` }] }
+    return { output: [{ type: "text", text: body }] }
   },
 })

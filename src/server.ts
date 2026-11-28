@@ -4,7 +4,7 @@ import { library } from "./worker/library"
 import { gate, isSignedIn } from "./worker/login"
 import { modelsRoute } from "./worker/models"
 import { publishRoute, serveSite } from "./worker/publish"
-import { EARLY_SOCKET_SCRIPT } from "./lib/project"
+import { EARLY_SOCKET_SCRIPT } from "./early-socket"
 import { parseRoute, paths } from "./protocol"
 import { Timing } from "./worker/timing"
 
@@ -23,7 +23,7 @@ export default {
     const timing = new Timing()
     const colo = request.cf?.colo
 
-    if (colo !== undefined) timing.note("worker", String(colo))
+    if (colo !== undefined) timing.note("worker", colo)
     const response = await respond(request, env, timing)
     timing.step("handle")
 
@@ -64,8 +64,7 @@ async function respond(request: Request, env: Env, timing: Timing): Promise<Resp
   switch (route.kind) {
     case "project":
       if (request.method !== "DELETE") return new Response("Use DELETE", { status: 405 })
-      await project.destroy()
-      await library(env).remove(route.id)
+      await project.destroy(route.id)
 
       return new Response(null, { status: 204 })
     case "preview":

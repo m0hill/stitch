@@ -1,4 +1,4 @@
-import { APP_LAYOUT } from "./layout"
+import { APP_LAYOUT, outputPath, publicUrl } from "./layout"
 import TEMPLATE_PACKAGES from "./packages/template.json"
 
 // The page's theme until the builder gives the app its own: plain on purpose, with the names the
@@ -27,7 +27,7 @@ const PLACEHOLDER_THEME = `<link rel="stylesheet" href="https://fonts.googleapis
 // What every app starts as: a React page styled with Tailwind, and a small Hono server. src/lib
 // holds what the checker's rules (no useState, no effects) point the agent to.
 export const appTemplate = () => ({
-  "package.json": `${JSON.stringify(
+  [APP_LAYOUT.manifest]: `${JSON.stringify(
     {
       private: true,
       type: "module",
@@ -47,16 +47,16 @@ export const appTemplate = () => ({
     <title>My app</title>
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.16"></script>
     ${PLACEHOLDER_THEME}
-    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href=".${publicUrl(APP_LAYOUT.stylesheet)}" />
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="./main.js"></script>
+    <script type="module" src="./${outputPath(APP_LAYOUT.client)}"></script>
   </body>
 </html>
 `,
 
-  [`${APP_LAYOUT.public}styles.css`]: `/* Styles Tailwind classes don't cover. */
+  [APP_LAYOUT.stylesheet]: `/* Styles Tailwind classes don't cover. */
 `,
 
   [APP_LAYOUT.client]: `import { createRoot } from "react-dom/client"

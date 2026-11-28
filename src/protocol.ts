@@ -1,18 +1,16 @@
 import type { getSupportedThinkingLevels } from "@earendil-works/pi-ai/models"
-import { arr, bool, compile, lit, num, obj, oneOf, opt, str, union, type Static, type Validator } from "@earendil-works/pi-schema"
+import { arr, bool, compile, lit, nullable, num, obj, oneOf, opt, str, union, type Static, type Validator } from "@earendil-works/pi-schema"
+import { STEP_ACTIONS } from "./steps"
 
 // What the browser and the Worker share: URLs, the messages over a project's WebSocket, and the
 // formats both sides read (addresses, images, the ChatGPT login's state).
 
+/** A project's id, as its builder page and API paths name it: 20 hex digits. */
 export const PROJECT_ID = /^[0-9a-f]{20}$/
 
-export function newProjectId(): string {
-  // Not crypto.randomUUID: it only exists on https and localhost, and this is also opened over
-  // plain http (a Tailscale address).
-  return Array.from(crypto.getRandomValues(new Uint8Array(10)), (byte) => byte.toString(16).padStart(2, "0")).join("")
-}
-
 export const paths = {
+  /** The builder page, where routes/project.$id.tsx is. */
+  builder: (id: string) => `/project/${id}`,
   /** Every app (AppEntry[]), newest first. */
   projects: "/api/projects",
   /** DELETE deletes the app: its chat, files, data and published copy. */
@@ -20,19 +18,18 @@ export const paths = {
   socket: (id: string) => `/api/projects/${id}/ws`,
   /** GET: every file of the app, as AppFileText. */
   files: (id: string) => `/api/projects/${id}/files`,
-  /** `version` (the files' version) keeps a browser from showing a cached older copy. */
-  file: (id: string, path: string, version?: string) =>
-    `/api/projects/${id}/file?path=${encodeURIComponent(path)}${version === undefined ? "" : `&v=${version}`}`,
+  /** A file of the app that isn't text (a picture, a font), as it is at `version` (the files' version). */
+  file: (id: string, path: string, version: string) => `/api/projects/${id}/file?path=${encodeURIComponent(path)}&v=${version}`,
   /** The `index`th image the person attached to chat entry `entry`. */
   image: (id: string, entry: number, index: number) => `/api/projects/${id}/image?entry=${entry}&index=${index}`,
   /** The app, served as it runs; its own paths go after it. */
   preview: (id: string) => `/p/${id}/`,
   /** The ChatGPT login (ChatGptState): GET reads it, POST starts signing in, or finishes it given
-   * `{ callback }`, the address the browser ended on. */
+   * a FinishSignIn. */
   chatgpt: "/api/chatgpt",
   /** The models on offer (modelOptions). */
   models: "/api/models",
-  /** POST `{ address }` publishes the app as it is now; DELETE unpublishes it. */
+  /** POST (PublishRequest) publishes the app as it is now; DELETE unpublishes it. */
   publish: (id: string) => `/api/projects/${id}/publish`,
 }
 
@@ -71,7 +68,7 @@ export function siteAddress(url: URL, sites: string): string | undefined {
   return ADDRESS.test(address) ? address : undefined
 }
 
-export type Route =
+type Route =
   | { kind: "project" | "socket" | "files" | "publish" | "unknown"; id: string }
   | { kind: "file"; id: string; path: string }
   | { kind: "image"; id: string; entry: number; index: number }
@@ -129,6 +126,20 @@ export type AppEntry = Static<typeof AppEntrySchema>
 
 export const appEntries = compile(arr(AppEntrySchema))
 
+const PublishRequestSchema = obj({ address: str() })
+
+/** POSTed to paths.publish. */
+export type PublishRequest = Static<typeof PublishRequestSchema>
+
+export const publishRequests = compile(PublishRequestSchema)
+
+const FinishSignInSchema = obj({ callback: str() })
+
+/** POSTed to paths.chatgpt to finish signing in: `callback` is the address the browser ended on. */
+export type FinishSignIn = Static<typeof FinishSignInSchema>
+
+export const finishSignIns = compile(FinishSignInSchema)
+
 const ChatGptStateSchema = obj({
   connected: bool(),
   /** A sign-in going on: OpenAI's page for it once ready, or why it stopped. */
@@ -154,7 +165,6 @@ export const parseAppError = (event: MessageEvent): string | undefined => {
 /** Image files an app can hold, by extension. */
 export const IMAGE_TYPES = { png: "image/png", jpg: "image/jpeg", webp: "image/webp", gif: "image/gif" } as const
 
-export const imageType = (path: string) => Object.entries(IMAGE_TYPES).find(([extension]) => path.endsWith(`.${extension}`))?.[1]
 
 /**
  * Images the person attaches. Each is saved in the app as `file`, for the app to show, and the
@@ -174,10 +184,9 @@ const AttachmentSchema = obj({
 
 export type Attachment = Static<typeof AttachmentSchema>
 
-/** Every thinking level, least first, by the names the picker shows. */
-/** A thinking level, as pi-ai names them. */
 type ModelThinkingLevel = ReturnType<typeof getSupportedThinkingLevels>[number]
 
+/** Every thinking level, least first, by the names the picker shows. */
 export const THINKING = {
   off: "No thinking",
   minimal: "Minimal",
@@ -191,14 +200,13 @@ export const THINKING = {
 export type Thinking = keyof typeof THINKING
 
 // SAFETY: Object.keys of a const object lists exactly its keys.
-const THINKING_LEVELS = Object.keys(THINKING) as Thinking[]
+export const THINKING_LEVELS = Object.keys(THINKING) as Thinking[]
 
 const ThinkingSchema = oneOf(THINKING_LEVELS)
 
-/** A model on offer: the thinking levels it offers, least first, and the one new projects start at. */
 const ModelOptionSchema = obj({ id: str(), name: str(), levels: arr(ThinkingSchema, { minItems: 1 }), thinking: ThinkingSchema })
 
-/** A model the builder can use, with the thinking levels it supports, least first. */
+/** A model on offer: the thinking levels it offers, least first, and the one new projects start at. */
 export type ModelOption = Static<typeof ModelOptionSchema>
 
 /** The models on offer (paths.models); the first is the default. */
@@ -229,29 +237,38 @@ export function settingsFor(options: readonly ModelOption[], wanted?: Partial<Se
   return { model: option.id, thinking: nearest(option.levels, wanted?.thinking ?? option.thinking) }
 }
 
-/** The sizes the builder looks at the app in (look_at_app), as CSS pixels. */
-export const LOOK_DEVICES = {
-  desktop: { width: 1280, height: 800 },
-  phone: { width: 390, height: 844 },
+/**
+ * How the builder looks at the app (look_at_app, drawn by lib/look.ts in an open builder page): the
+ * sizes, in CSS pixels; how much of the page; and the answer's limits. The page has `loadMs` to
+ * load and `settleMs` to finish fetching; the project waits `answerMs` for the picture.
+ */
+export const LOOK = {
+  devices: { desktop: { width: 1280, height: 800 }, phone: { width: 390, height: 844 } },
+  screens: 3,
+  errors: 20,
+  image: { type: "image/jpeg", chars: 8_000_000 },
+  loadMs: 15_000,
+  settleMs: 8_000,
+  answerMs: 30_000,
 } as const
 
-const LookDeviceSchema = oneOf(["desktop", "phone"])
+export type LookDevice = keyof typeof LOOK.devices
 
-export type LookDevice = Static<typeof LookDeviceSchema>
+// SAFETY: Object.keys of a const object lists exactly its keys.
+export const LOOK_DEVICES = Object.keys(LOOK.devices) as LookDevice[]
 
-/**
- * What the builder saw of the app: a JPEG (base64), the errors the page reported while it loaded,
- * and why there's no picture when there isn't one.
- */
+const LookDeviceSchema = oneOf(LOOK_DEVICES)
+
+/** What the builder saw of the app: a picture (LOOK.image, base64), the errors the page reported, and why there's no picture when there isn't one. */
 const LookedSchema = obj({
-  image: opt(str({ maxLength: 8_000_000 })),
-  errors: arr(str(), { maxItems: 20 }),
+  image: opt(str({ maxLength: LOOK.image.chars })),
+  errors: arr(str(), { maxItems: LOOK.errors }),
   problem: opt(str()),
 })
 
 export type Looked = Static<typeof LookedSchema>
 
-/** The project asking an open builder page to look at the app (lib/look.ts); it answers "looked". */
+/** The project asking an open builder page to look at the app; it answers "looked". */
 const LookRequestSchema = obj({ type: lit("look"), id: str(), page: str(), device: LookDeviceSchema })
 
 export type LookRequest = Static<typeof LookRequestSchema>
@@ -266,12 +283,8 @@ const ClientMessageSchema = union([
 
 export type ClientMessage = Static<typeof ClientMessageSchema>
 
-/**
- * Something the builder did, in the words the chat shows: which file it looked at, wrote or
- * changed, or that it worked on the app's data, looked at the app (`target` the device) or read up
- * on a skill (`target` its name).
- */
-const StepSchema = obj({ action: oneOf(["look", "write", "change", "data", "try", "see", "learn"]), target: str() })
+/** Something the builder did (steps.ts). */
+const StepSchema = obj({ action: oneOf(STEP_ACTIONS), target: opt(str()) })
 
 export type Step = Static<typeof StepSchema>
 
@@ -298,7 +311,8 @@ const ChatStateSchema = obj({
 
 export type ChatState = Static<typeof ChatStateSchema>
 
-const ServerMessageSchema = obj({
+const ProjectStateSchema = obj({
+  type: lit("state"),
   /** The first line of the first message; empty before one. */
   title: str(),
   settings: SettingsSchema,
@@ -312,6 +326,11 @@ const ServerMessageSchema = obj({
   published: opt(obj({ address: str(), current: bool() })),
 })
 
+/** The project as the builder page shows it, sent whenever it changes. */
+export type ProjectState = Static<typeof ProjectStateSchema>
+
+const ServerMessageSchema = union([ProjectStateSchema, LookRequestSchema])
+
 export type ServerMessage = Static<typeof ServerMessageSchema>
 
 const clientMessages = compile(ClientMessageSchema)
@@ -320,10 +339,6 @@ const serverMessages = compile(ServerMessageSchema)
 export const parseClientMessage = (text: string): ClientMessage | undefined => parseJson(text, clientMessages)
 
 export const parseServerMessage = (text: string): ServerMessage | undefined => parseJson(text, serverMessages)
-
-const lookRequests = compile(LookRequestSchema)
-
-export const parseLookRequest = (text: string): LookRequest | undefined => parseJson(text, lookRequests)
 
 function parseJson<T>(text: string, validator: Validator<T>): T | undefined {
   try {
@@ -335,5 +350,9 @@ function parseJson<T>(text: string, validator: Validator<T>): T | undefined {
   }
 }
 
-/** An app's file in the code view: its text, or null for a picture (shown from paths.file). */
-export type AppFileText = { path: string; text: string | null }
+const AppFileTextSchema = obj({ path: str(), text: nullable(str()) })
+
+/** An app's file in the code view (paths.files): its text, or null for a picture (shown from paths.file). */
+export type AppFileText = Static<typeof AppFileTextSchema>
+
+export const appFileTexts = compile(arr(AppFileTextSchema))

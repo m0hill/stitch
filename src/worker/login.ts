@@ -1,5 +1,5 @@
 import { compile, obj, opt, str } from "@earendil-works/pi-schema"
-import { WORDMARK, type Ink } from "../lib/voice"
+import { INKS, WORDMARK } from "../brand"
 
 // Stitch has one user. Everything but published apps and this page waits behind the password in the
 // STITCH_PASSWORD secret; signing in sets a cookie that lasts a year. The cookie is signed with a key
@@ -102,17 +102,10 @@ const safeNext = (next: string) => (next.startsWith("/") && !next.startsWith("//
 
 const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
 
-// The riso inks' text shade (styles.css: --color-riso-* at --ink-text-l, 52%), as this page has no
-// app stylesheet.
-const INK_TEXT: Record<Ink, string> = {
-  pink: "oklch(52% 0.19 354)",
-  orange: "oklch(52% 0.17 50)",
-  yellow: "oklch(52% 0.17 96)",
-  green: "oklch(52% 0.18 145)",
-}
-
+// Each letter in its ink's text shade, as styles.css's `ink-text` sets it on the light theme.
 const wordmark = WORDMARK.map(
-  ([letter, weight, rond, ink]) => `<span style="font-weight:${weight};font-variation-settings:'ROND' ${rond};color:${INK_TEXT[ink]}">${letter}</span>`,
+  ([letter, weight, rond, ink]) =>
+    `<span style="font-weight:${weight};font-variation-settings:'ROND' ${rond};color:oklch(52% ${INKS[ink].chroma} ${INKS[ink].hue})">${letter}</span>`,
 ).join("")
 
 // The picture is public/art/fields.png, drawn in code (art/fields.py): pixel art in flat inks, so

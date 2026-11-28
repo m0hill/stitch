@@ -9,7 +9,7 @@ import { ThemeToggle } from "../components/Theme"
 import { iconButtonClass } from "../components/ui"
 import { startProject } from "../lib/project"
 import { paths, type Settings } from "../protocol"
-import { timeAgo, useApps } from "../lib/apps"
+import { shownTitle, timeAgo, useApps } from "../lib/apps"
 import { inkStyle, voiceStyle } from "../lib/voice"
 
 export const Route = createFileRoute("/")({ component: Home })
@@ -65,8 +65,6 @@ function Home() {
   const [settings, setSettings] = useState<Settings>()
   const hello = useGreeting().split(" ")
   const chatgpt = useChatGpt()
-  // Building runs on the ChatGPT plan, so nothing can start until it's connected.
-  const ready = chatgpt.state?.connected === true
 
   const start = ({ text, images }: Draft) => {
     void navigate({ to: "/project/$id", params: { id: startProject(text, images, settings) } })
@@ -109,7 +107,7 @@ function Home() {
             <Composer
               size="large"
               autoFocus
-              disabled={!ready}
+              disabled={chatgpt.connected !== true}
               draft={draft}
               onChange={setDraft}
               placeholder={
@@ -126,7 +124,7 @@ function Home() {
                 <button
                   key={idea.label}
                   type="button"
-                  disabled={!ready}
+                  disabled={chatgpt.connected !== true}
                   onClick={() => setDraft({ ...draft, text: idea.prompt })}
                   className="link cursor-pointer py-1 text-[15px] font-medium disabled:pointer-events-none disabled:opacity-40"
                 >
@@ -170,16 +168,16 @@ function Home() {
                     </span>
                     <span className="flex flex-col gap-1 pt-1">
                       <span className="voice morph truncate text-2xl leading-tight tracking-tight can-hover:group-hover:rond-100 can-hover:group-hover:text-ink-text">
-                        {recent.title || "Untitled app"}
+                        {shownTitle(recent.title)}
                       </span>
                       <span className="label text-subtle">{timeAgo(recent.updatedAt)}</span>
                     </span>
                   </Link>
                   <button
                     type="button"
-                    aria-label={`Delete ${recent.title || "Untitled app"}`}
+                    aria-label={`Delete ${shownTitle(recent.title)}`}
                     onClick={() => {
-                      if (confirm(`Delete “${recent.title || "Untitled app"}”? Its chat, code, data and published copy go for good.`)) void remove(recent.id)
+                      if (confirm(`Delete “${shownTitle(recent.title)}”? Its chat, code, data and published copy go for good.`)) void remove(recent.id)
                     }}
                     className={`${iconButtonClass("plain", "sm")} absolute top-0 right-0 text-subtle can-hover:opacity-0 can-hover:group-hover:opacity-100 focus-visible:opacity-100`}
                   >

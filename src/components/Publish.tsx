@@ -1,35 +1,26 @@
 import { ExternalLink } from "lucide-react"
-import { useRef, useState, type CSSProperties } from "react"
+import { useId, useState } from "react"
 import { publish, unpublish } from "../lib/project"
-import { addressFrom, siteSuffix, siteUrl, type ServerMessage } from "../protocol"
-import { buttonClass } from "./ui"
+import { addressFrom, siteSuffix, siteUrl, type ProjectState } from "../protocol"
+import { buttonClass, usePopoverPlace } from "./ui"
 
-type Props = { id: string; title: string; sites: string | undefined; published: ServerMessage["published"] }
+type Props = { id: string; title: string; sites: string | undefined; published: ProjectState["published"] }
 
 /** The Publish button, and its panel: the app's address, publishing again, unpublishing. */
 export function Publish({ id, title, sites, published }: Props) {
-  const button = useRef<HTMLButtonElement>(null)
-  const [place, setPlace] = useState<CSSProperties>()
+  const panel = useId()
   const behind = published !== undefined && !published.current
-
-  // The panel opens in the top layer, so it's placed under the button by hand.
-  const onToggle = (event: React.ToggleEvent<HTMLDivElement>) => {
-    const rect = button.current?.getBoundingClientRect()
-
-    if (event.newState === "open" && rect !== undefined) {
-      setPlace({ top: rect.bottom + 8, right: Math.max(12, innerWidth - rect.right), left: "auto" })
-    }
-  }
+  const { button, style: place, onToggle } = usePopoverPlace((box) => ({ top: box.bottom + 8, right: Math.max(12, innerWidth - box.right), left: "auto" }))
 
   return (
     <>
-      <button ref={button} type="button" popoverTarget="publish" className={`${buttonClass("neutral")} relative`}>
+      <button ref={button} type="button" popoverTarget={panel} className={`${buttonClass("neutral")} relative`}>
         Publish
         {behind && <span title="Your latest changes aren't live yet" className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-ink" />}
       </button>
 
       <div
-        id="publish"
+        id={panel}
         popover="auto"
         onToggle={onToggle}
         style={place}
@@ -55,6 +46,7 @@ function PublishForm({ id, title, sites, published }: Props & { sites: string })
   const [typed, setTyped] = useState<string>()
   const [working, setWorking] = useState(false)
   const [error, setError] = useState<string>()
+  const field = useId()
   const address = typed ?? published?.address ?? addressFrom(title)
   const behind = published !== undefined && !published.current
   const url = published === undefined ? undefined : siteUrl(sites, published.address)
@@ -94,12 +86,12 @@ function PublishForm({ id, title, sites, published }: Props & { sites: string })
           </a>
         )}
 
-        <label className="mt-4 block text-sm text-muted" htmlFor="publish-address">
+        <label className="mt-4 block text-sm text-muted" htmlFor={field}>
           Address
         </label>
         <div className="mt-1 flex items-center rounded-xl border border-line bg-background px-3 focus-within:border-foreground">
           <input
-            id="publish-address"
+            id={field}
             value={address}
             onChange={(event) => setTyped(event.target.value.toLowerCase())}
             spellCheck={false}
@@ -116,13 +108,7 @@ function PublishForm({ id, title, sites, published }: Props & { sites: string })
             <button
               type="button"
               disabled={working}
-              onClick={() =>
-                void act(async () => {
-                  await unpublish(id)
-
-                  return undefined
-                })
-              }
+              onClick={() => void act(() => unpublish(id))}
               className={buttonClass("outline")}
             >
               Unpublish

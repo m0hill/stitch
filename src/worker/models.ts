@@ -1,4 +1,5 @@
-import { createModels, getSupportedThinkingLevels } from "@earendil-works/pi-ai/models"
+import type { CredentialStore } from "@earendil-works/pi-ai"
+import { createModels, getSupportedThinkingLevels, type Models } from "@earendil-works/pi-ai/models"
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai"
 import { AgentDoc, type AgentChange, type ConversationView, type ModelRef } from "@earendil-works/pi-durable"
 import { nearest, settingsFor, THINKING, type ModelOption, type Settings, type Thinking } from "../protocol"
@@ -9,12 +10,20 @@ import { viewDoc } from "./chat"
 // default ("gpt-6.1-sol low medium, gpt-6.1-terra"). pi-ai knows each model's name and the levels it
 // supports, so a new model needs only its id added there, once pi-ai knows it.
 
-const PROVIDER = "openai"
+/** The one provider the builder's models come from; its login is kept under this name too (auth.ts). */
+export const PROVIDER = "openai"
+
 const DEFAULT_MODELS = "gpt-6-luna, gpt-6.1-terra, gpt-6.1-sol"
 
-const known = createModels()
+/** pi-ai's models from PROVIDER, signed in with `credentials` (none just to look models up). */
+export function providerModels(credentials?: CredentialStore): Models {
+  const models = createModels({ credentials })
+  models.setProvider(openaiProvider())
 
-known.setProvider(openaiProvider())
+  return models
+}
+
+const known = providerModels()
 
 const isThinking = (level: string): level is Thinking => Object.hasOwn(THINKING, level)
 
@@ -58,20 +67,20 @@ function catalogueOf(ids: string): ModelOption[] {
   return found.map((option, index) => ({ ...option, name: names[index] ?? option.name }))
 }
 
-let cached: { ids: string; options: ModelOption[] } | undefined
+let cached: ModelOption[] | undefined
 
 /** The models on offer, first the default; the built-in few when MODELS names none pi-ai knows. */
 export function catalogue(env: Env): ModelOption[] {
-  // Unset at runtime until someone sets it, whatever its type says.
-  const ids = env.MODELS ?? ""
-
-  if (cached?.ids !== ids) {
-    const options = catalogueOf(ids)
-    cached = { ids, options: options.length > 0 ? options : catalogueOf(DEFAULT_MODELS) }
+  if (cached === undefined) {
+    const options = catalogueOf(env.MODELS ?? "")
+    cached = options.length > 0 ? options : catalogueOf(DEFAULT_MODELS)
   }
 
-  return cached.options
+  return cached
 }
+
+/** The settings a new project starts with. */
+export const defaultSettings = (env: Env): Settings => settingsFor(catalogue(env))
 
 /**
  * How every request to OpenAI goes. An open connection keeps the project's object awake, and
@@ -92,5 +101,4 @@ export function settingsOf(view: ConversationView, options: readonly ModelOption
   return settingsFor(options, { model: agent?.model?.modelId, thinking: agent?.thinkingLevel })
 }
 
-/** paths.models. */
 export const modelsRoute = (env: Env) => Response.json(catalogue(env))

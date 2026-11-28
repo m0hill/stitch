@@ -3,15 +3,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node scripts/packages.ts && vite dev",
-    "build": "node scripts/packages.ts && vite build",
+    "packages": "node scripts/packages.ts",
+    "dev": "pnpm run packages && vite dev",
+    "build": "pnpm run packages && vite build",
     "preview": "pnpm run build && vite preview",
     "deploy": "pnpm run build && wrangler deploy",
-    "typecheck": "node scripts/packages.ts && tsc --noEmit",
-    "cf-typegen": "wrangler types",
+    "typecheck": "pnpm run packages && tsc --noEmit",
+    "cf-typegen": "wrangler types --env-file .dev.vars.example",
     "lint": "oxlint --type-aware",
-    "lint:fix": "oxlint --type-aware --fix",
-    "packages": "node scripts/packages.ts"
+    "lint:fix": "pnpm run lint --fix"
   },
   "packageManager": "pnpm@10.33.4",
   "dependencies": {

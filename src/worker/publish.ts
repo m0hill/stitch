@@ -1,11 +1,11 @@
 import { DurableObject } from "cloudflare:workers"
 import type { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
-import { compile, obj, str } from "@earendil-works/pi-schema"
-import { ADDRESS, siteAddress } from "../protocol"
+import { ADDRESS, publishRequests, siteAddress } from "../protocol"
 import { AppBuilder, type AppBuild, type AppSource, type Build } from "./app/build"
-import { appBindings } from "./app/database"
+import { appRuntime } from "./app/database"
 import { serveApp } from "./app/preview"
 import type { ProjectDO } from "./project"
+import { Turns } from "./turns"
 import type { SqliteFs } from "./vfs"
 
 // Publishing: the app built from its files as they are then, kept and served at its own address
@@ -13,12 +13,7 @@ import type { SqliteFs } from "./vfs"
 // which lets anyone who has it change the app.
 
 /** Where published apps live ("https://*.example.com"), or undefined when publishing is off. */
-export const sites = (env: Env) => {
-  // Unset at runtime until someone types it in the dashboard, whatever its type says.
-  const pattern = env.SITE_URL ?? ""
-
-  return pattern === "" ? undefined : pattern
-}
+export const sites = (env: Env) => (env.SITE_URL === "" ? undefined : env.SITE_URL)
 
 const siteObject = (env: Env, address: string) => env.SITES.get(env.SITES.idFromName(address))
 
@@ -38,8 +33,6 @@ export async function serveSite(request: Request, env: Env): Promise<Response | 
 
   return address === undefined ? undefined : await siteObject(env, address).serve(request)
 }
-
-const publishRequests = compile(obj({ address: str() }))
 
 /** Answers paths.publish; a refusal says why, as text. */
 export async function publishRoute(request: Request, env: Env, project: DurableObjectStub<ProjectDO>): Promise<Response> {
@@ -67,28 +60,27 @@ export async function publishRoute(request: Request, env: Env, project: DurableO
 export class SiteDO extends DurableObject<Env> {
   #build: Promise<Build | undefined> | undefined
 
-  /** The project's object id, or undefined when the address is free. */
-  async project(): Promise<string | undefined> {
+  // The project's object id, or undefined when the address is free.
+  async #project(): Promise<string | undefined> {
     return await this.ctx.storage.get<string>("project")
   }
 
   /** The app published here, for a visitor; undefined when nothing is. */
   async serve(request: Request): Promise<Response | undefined> {
-    const project = await this.project()
+    const project = await this.#project()
 
     if (project === undefined) return undefined
     this.#build ??= this.#load(project)
     const build = await this.#build
 
     if (build === undefined) return new Response("Nothing is published here.", { status: 404 })
-    const app = { build, loader: this.env.LOADER, name: `${project}:site`, env: appBindings(this.ctx, project) }
 
-    return await serveApp(app, request, new URL(request.url).pathname)
+    return await serveApp({ build, loader: this.env.LOADER, ...appRuntime(this.ctx, project, "site") }, request, new URL(request.url).pathname)
   }
 
   /** Takes the address for `project` and serves `build` there; false if another project holds it. */
   async publish(project: string, build: AppBuild): Promise<boolean> {
-    const holder = await this.project()
+    const holder = await this.#project()
 
     if (holder !== undefined && holder !== project) return false
     this.#store(build)
@@ -99,7 +91,7 @@ export class SiteDO extends DurableObject<Env> {
   }
 
   async release(project: string): Promise<void> {
-    if ((await this.project()) !== project) return
+    if ((await this.#project()) !== project) return
     await this.ctx.storage.deleteAll()
     this.#build = undefined
   }
@@ -167,7 +159,7 @@ export class Published {
   #live: Live | undefined
   #builder: Promise<AppBuilder> | undefined
   // Publishing waits on other objects, so two clicks could interleave; they take turns.
-  #turn: Promise<unknown> = Promise.resolve()
+  readonly #turns = new Turns()
 
   private constructor(id: string, db: DurableObjectSqliteDatabase, fs: SqliteFs, env: Env, live: Live | undefined) {
     this.#id = id
@@ -203,7 +195,7 @@ export class Published {
 
   /** Publishes the app's files as they are now, at `address`. */
   publish(address: string): Promise<PublishResult> {
-    return this.#inTurn(async () => {
+    return this.#turns.take(async () => {
       if (sites(this.#env) === undefined) return { ok: false, error: "Publishing isn't set up: SITE_URL isn't set." }
 
       if (!ADDRESS.test(address)) {
@@ -229,7 +221,7 @@ export class Published {
   }
 
   unpublish(): Promise<void> {
-    return this.#inTurn(async () => {
+    return this.#turns.take(async () => {
       const live = this.#live
 
       if (live === undefined) return
@@ -243,7 +235,7 @@ export class Published {
   // MIGRATION: the copy published before sites kept their own build, built for its site to keep.
   // Remove with SiteDO's #moveFrom.
   movePublished(): Promise<Build | undefined> {
-    return this.#inTurn(async () => {
+    return this.#turns.take(async () => {
       if (!(await hasOldCopy(this.#db))) return undefined
       const old = await this.#db.get<{ copy: number }>("SELECT copy FROM published")
 
@@ -261,13 +253,6 @@ export class Published {
 
       return build
     })
-  }
-
-  #inTurn<T>(action: () => Promise<T>): Promise<T> {
-    const result = this.#turn.then(action)
-    this.#turn = result.catch(() => undefined)
-
-    return result
   }
 }
 

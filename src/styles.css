@@ -67,8 +67,8 @@
 }
 
 /*
- * Riso inks: bright enough to fill behind dark text in both themes. Warm only: no blues, cyans or
- * purples.
+ * Riso inks: bright enough to fill behind dark text in both themes. Their chroma and hue are
+ * src/brand.ts's INKS, which the sign-in page reads.
  */
 @theme static {
   --color-riso-pink: oklch(74% 0.19 354);

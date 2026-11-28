@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from "react"
 import { buttonClass } from "./ui"
-import { parseAppError, paths } from "../protocol"
-
-export type Device = "desktop" | "phone"
+import { LOOK, parseAppError, paths, type LookDevice } from "../protocol"
 
 type Props = {
   id: string
-  version: string
-  device: Device
+  /** Undefined until the project names it. */
+  version: string | undefined
+  device: LookDevice
   reloadKey: number
   /** The builder is working: errors then are often from a half-made change. */
   busy: boolean
@@ -15,13 +14,12 @@ type Props = {
 }
 
 export function Preview({ id, version, device, reloadKey, busy, onFix }: Props) {
-  // The preview starts loading before the live connection names the current version (""), and
-  // what it loads is that version: the first one named doesn't load it again.
-  const [startedBlank] = useState(version === "")
+  // The preview starts loading before the project names the current version, and what it loads is
+  // that version: the first one named doesn't load it again.
   const [firstNamed, setFirstNamed] = useState<string>()
 
-  if (startedBlank && firstNamed === undefined && version !== "") setFirstNamed(version)
-  const pageVersion = startedBlank && (version === "" || version === firstNamed) ? "" : version
+  if (firstNamed === undefined && version !== undefined) setFirstNamed(version)
+  const pageVersion = version === undefined || version === firstNamed ? "" : version
   const src = `${paths.preview(id)}?v=${encodeURIComponent(pageVersion)}&r=${reloadKey}`
   // The page on screen, while the next one loads out of sight and takes its place once loaded,
   // so each change appears without a blank flash. While the builder works, a page that reports an
@@ -106,7 +104,10 @@ export function Preview({ id, version, device, reloadKey, busy, onFix }: Props) 
         <div className="relative size-full overflow-hidden border border-border bg-surface">{frame}</div>
       ) : (
         <div className="grid size-full place-items-center overflow-auto py-2">
-          <div className="h-[min(844px,100%)] w-[390px] max-w-full shrink-0 overflow-hidden relative rounded-[2.4rem] border-[7px] border-primary bg-surface">
+          <div
+            className="max-w-full shrink-0 overflow-hidden relative rounded-[2.4rem] border-[7px] border-primary bg-surface"
+            style={{ width: LOOK.devices.phone.width, height: `min(${LOOK.devices.phone.height}px, 100%)` }}
+          >
             {frame}
           </div>
         </div>

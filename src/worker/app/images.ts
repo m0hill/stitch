@@ -1,7 +1,7 @@
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai"
 import { IMAGE_TYPES, type Attachment } from "../../protocol"
 import { APP_ROOT, type SqliteFs } from "../vfs"
-import { APP_LAYOUT } from "./layout"
+import { APP_LAYOUT, publicUrl } from "./layout"
 
 const FOLDER = `${APP_LAYOUT.public}images/`
 
@@ -20,7 +20,7 @@ export async function saveAttachments(fs: SqliteFs, attachments: Attachment[]): 
   for (const attachment of attachments) {
     const path = await freePath(fs, slug(attachment.name), extensionOf(attachment.file.mimeType))
     await fs.writeAppFile(path, fromBase64(attachment.file.data))
-    const url = `./${path.slice(APP_LAYOUT.public.length)}`
+    const url = `.${publicUrl(path)}`
 
     parts.push(
       { type: "text", text: `[Attached image, saved in the app as ${APP_ROOT}/${path}; the page shows it from "${url}".]` },

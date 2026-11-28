@@ -1,14 +1,12 @@
 import { Moon, Sun } from "lucide-react"
 import { useSyncExternalStore } from "react"
+import { PAPER } from "../brand"
 import { iconButtonClass } from "./ui"
 
 // Runs before first paint (inlined in the head, so it can use nothing from outside itself). The
 // choice is per device: stored when it differs from the system's, otherwise the system leads.
-function theme() {
+function theme(paper: typeof PAPER) {
   const KEY = "stitch-theme"
-  // The browser's chrome around the page: --color-background in styles.css, in each theme. The light
-  // one is also public/manifest.webmanifest's colours, for the installed app's splash and title bar.
-  const PAPER = { light: "#fafaf9", dark: "#0a0a0a" }
   const meta = document.createElement("meta")
   meta.name = "theme-color"
   document.head.appendChild(meta)
@@ -29,7 +27,7 @@ function theme() {
   const apply = () => {
     const current = chosen() ?? systemTheme()
     document.documentElement.dataset.theme = current
-    meta.content = PAPER[current]
+    meta.content = paper[current]
   }
 
   system.addEventListener("change", apply)
@@ -49,7 +47,7 @@ function theme() {
   apply()
 }
 
-export const THEME_SCRIPT = `(${theme.toString()})()`
+export const THEME_SCRIPT = `(${theme.toString()})(${JSON.stringify(PAPER)})`
 
 // THEME_SCRIPT handles the click, page-wide, so it works before React hydrates.
 export function ThemeToggle() {

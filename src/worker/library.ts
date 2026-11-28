@@ -33,5 +33,4 @@ export class LibraryDO extends DurableObject<Env> {
   }
 }
 
-/** The one library. */
 export const library = (env: Env) => env.LIBRARY.get(env.LIBRARY.idFromName("global"))

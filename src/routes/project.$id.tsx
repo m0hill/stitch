@@ -4,19 +4,29 @@ import { useEffect, useState, type ReactNode } from "react"
 import { useChatGpt } from "../components/ChatGpt"
 import { Chat } from "../components/Chat"
 import { CodeView } from "../components/CodeView"
-import { Preview, type Device } from "../components/Preview"
+import { Preview } from "../components/Preview"
 import { Publish } from "../components/Publish"
 import { ThemeToggle } from "../components/Theme"
 import { iconButtonClass } from "../components/ui"
+import { shownTitle } from "../lib/apps"
 import { useProject } from "../lib/project"
-import { paths } from "../protocol"
+import { paths, type ChatState, type LookDevice } from "../protocol"
 import { voiceStyle } from "../lib/voice"
 
 export const Route = createFileRoute("/project/$id")({
   // Live state comes over a WebSocket, so there is nothing to render on the server.
   ssr: false,
-  component: Builder,
+  component: BuilderPage,
 })
+
+// A new builder for each project, so nothing of one shows on another.
+function BuilderPage() {
+  const { id } = Route.useParams()
+
+  return <Builder key={id} id={id} />
+}
+
+const NO_CHAT: ChatState = { items: [], busy: false, retrying: false }
 
 type Pane = "preview" | "code"
 
@@ -65,9 +75,8 @@ function IconButton({ label, onClick, href, children }: { label: string; onClick
   )
 }
 
-function Builder() {
-  const { id } = Route.useParams()
-  const { state, prompt, stop, continueRun, configure } = useProject(id)
+function Builder({ id }: { id: string }) {
+  const { project, connected, prompt, stop, continueRun, configure } = useProject(id)
   const chatgpt = useChatGpt()
   const [pane, setPane] = useState<Pane>("preview")
   // Both panes stay alive, so switching shows them as they were, without loading again. The code
@@ -81,20 +90,20 @@ function Builder() {
     if (next === "code") setCodeStarted(true)
   }
 
-  const connectedOnce = state.version !== ""
+  const heard = project !== undefined
 
   useEffect(() => {
-    if (!connectedOnce) return
+    if (!heard) return
     const timer = setTimeout(() => setCodeStarted(true), CODE_START_DELAY_MS)
 
     return () => clearTimeout(timer)
-  }, [connectedOnce])
+  }, [heard])
 
-  const [device, setDevice] = useState<Device>("desktop")
+  const [device, setDevice] = useState<LookDevice>("desktop")
   const [reloadKey, setReloadKey] = useState(0)
   const [mobileView, setMobileView] = useState<"chat" | "app">("chat")
 
-  const title = state.title
+  const title = project?.title ?? ""
 
   useEffect(() => {
     document.title = title === "" ? "Stitch" : `${title} · Stitch`
@@ -109,7 +118,7 @@ function Builder() {
             <Link to="/" aria-label="All apps" title="All apps" className={`${iconButtonClass()} -ml-1.5`}>
               <ArrowLeft className="size-5" />
             </Link>
-            <h1 className="voice truncate text-xl leading-none tracking-tight">{title || "New app"}</h1>
+            <h1 className="voice truncate text-xl leading-none tracking-tight">{shownTitle(title)}</h1>
           </div>
 
           <div className="md:hidden">
@@ -131,11 +140,12 @@ function Builder() {
           <div className="min-h-0 w-full">
             <Chat
               projectId={id}
-              chat={state.chat}
-              settings={state.settings}
+              chat={project?.chat ?? NO_CHAT}
+              settings={project?.settings}
               onSettings={configure}
-              connected={state.connected}
-              ready={chatgpt.state?.connected !== false}
+              connected={connected}
+              // Unknown counts as connected here, so writing doesn't wait on the check; starting an app does.
+              ready={chatgpt.connected !== false}
               onPrompt={(draft) => prompt(draft.text, draft.images)}
               onStop={stop}
               onContinue={continueRun}
@@ -175,22 +185,22 @@ function Builder() {
           <IconButton label="Open in a new tab" href={paths.preview(id)}>
             <ExternalLink className="size-[18px]" />
           </IconButton>
-          {state.connected && <Publish id={id} title={title} sites={state.sites} published={state.published} />}
+          {connected && project !== undefined && <Publish id={id} title={title} sites={project.sites} published={project.published} />}
         </div>
 
         <div className="min-h-0 flex-1 px-3 pb-3 sm:px-4 sm:pb-4">
-          {codeStarted && (
+          {codeStarted && project !== undefined && (
             <div className={`size-full ${pane === "code" ? "" : "hidden"}`}>
-              <CodeView id={id} version={state.version} />
+              <CodeView id={id} version={project.version} />
             </div>
           )}
           <div className={`size-full ${pane === "preview" ? "" : "hidden"}`}>
             <Preview
               id={id}
-              version={state.version}
+              version={project?.version}
               device={device}
               reloadKey={reloadKey}
-              busy={state.chat.busy}
+              busy={project?.chat.busy ?? false}
               onFix={(error) => prompt(`The app shows this error. Please fix it.\n\n${error}`, [])}
             />
           </div>

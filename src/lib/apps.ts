@@ -1,16 +1,8 @@
 import { useCallback, useEffect, useState } from "react"
+import { fetchJson, fetchRefusal } from "./http"
 import { appEntries, paths, type AppEntry } from "../protocol"
 
 // The apps on the home page, as the server lists them, so every device sees the same list.
-
-async function fetchApps(): Promise<AppEntry[]> {
-  const response = await fetch(paths.projects)
-  const apps: unknown = response.ok ? await response.json() : undefined
-
-  if (!appEntries.check(apps)) throw new Error(`${paths.projects}: ${response.status}`)
-
-  return apps
-}
 
 /** The apps, newest first, read again whenever the page comes back into view. */
 export function useApps() {
@@ -19,7 +11,7 @@ export function useApps() {
   const [failed, setFailed] = useState(false)
 
   const refresh = useCallback(() => {
-    fetchApps()
+    fetchJson(paths.projects, appEntries)
       .then((loaded) => {
         setApps(loaded)
         setFailed(false)
@@ -45,14 +37,17 @@ export function useApps() {
   /** Deletes the app for good: its chat, files, data and published copy. */
   const remove = async (id: string) => {
     setApps((current) => current.filter((app) => app.id !== id))
-    const response = await fetch(paths.project(id), { method: "DELETE" })
+    const refusal = await fetchRefusal(paths.project(id), { method: "DELETE" })
 
-    if (!response.ok) console.error(`Deleting ${id}: ${response.status}`)
+    if (refusal !== undefined) console.error(`Deleting ${id}: ${refusal}`)
     refresh()
   }
 
   return { apps, failed, refresh, remove }
 }
+
+/** An app's title as shown: until it has one, a stand-in. */
+export const shownTitle = (title: string) => (title === "" ? "Untitled app" : title)
 
 export function timeAgo(at: number): string {
   const seconds = Math.round((Date.now() - at) / 1000)

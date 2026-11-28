@@ -1,17 +1,16 @@
 import type { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
 import { compile, map, obj, opt, str } from "@earendil-works/pi-schema"
-import { parse as parseImports } from "es-module-lexer/js"
 import { maxSatisfying, validRange } from "semver"
-import { relativePath } from "./paths"
+import { importsOf, isBuiltIn, relativePath, rewrite } from "./modules"
+import { DECLARATION, NODE_MODULES, packageName, TARGET, type Built, type Kind, type Side } from "./prebuilt"
 import { readTar } from "./tar"
+import TEMPLATE from "./template.json"
 
 // An app's packages as the browser and its server load them: ES modules under VENDOR, which the
 // build points the app's imports at. The template's packages are built with Stitch
 // (scripts/packages.ts); any other comes from esm.sh, built with the app's own packages left out,
 // so an app has one React however many packages use it. Downloads are kept in the project's
 // SQLite, so each happens once.
-
-export type Side = "page" | "server"
 
 export type Mode = "development" | "production"
 
@@ -22,16 +21,12 @@ export const VENDOR = "_vendor"
 export type Manifest = { dependencies: Record<string, string>; devDependencies: Record<string, string> }
 
 /** What a build needs from its packages: a file to import for each package specifier, and the files. */
-export type Vendor = {
+type Vendor = {
   /** Vendor path (`_vendor/…`) of the module to import for each bare specifier the app uses. */
   entries: ReadonlyMap<string, string>
   /** Every file of those modules by vendor path, their imports already pointing at each other. */
   files: ReadonlyMap<string, string>
 }
-
-type Built = { id: string; specifiers: Record<string, string>; files: Record<string, string> }
-
-type Kind = "page-development" | "page-production" | "server"
 
 const KINDS = {
   "page-development": () => import("./generated/page-development.json"),
@@ -45,12 +40,8 @@ const kindOf = (side: Side, mode: Mode): Kind => (side === "server" ? "server" :
 const built = new Map<Kind, Promise<Built>>()
 const loadKind = (kind: Kind) => built.get(kind) ?? built.set(kind, KINDS[kind]().then((module) => module.default)).get(kind)!
 
-// The template's packages by name, at the versions built.
-const templateVersions = async (): Promise<ReadonlyMap<string, string>> =>
-  new Map(Object.entries((await import("./generated/index.json")).default.packages))
-
-/** "react-dom/client" → "react-dom", "@types/react/index" → "@types/react". */
-export const packageName = (specifier: string) => specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/")
+// The template's packages by name, at the versions built ahead (generated/ is built from template.json).
+const TEMPLATE_VERSIONS: ReadonlyMap<string, string> = new Map(Object.entries({ ...TEMPLATE.dependencies, ...TEMPLATE.devDependencies }))
 
 export class PackageError extends Error {}
 
@@ -72,7 +63,7 @@ export class Packages {
     await db.exec(
       "CREATE TABLE IF NOT EXISTS package_types (packages TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (packages, path))",
     )
-    // What builds kept before packages were built ahead.
+    // MIGRATION: what builds kept before packages were built ahead.
     await db.exec("DROP TABLE IF EXISTS app_packages")
     await db.exec("DROP TABLE IF EXISTS package_users")
     await db.exec("DROP TABLE IF EXISTS app_builds")
@@ -84,13 +75,12 @@ export class Packages {
   async vendor(manifest: Manifest, side: Side, mode: Mode, specifiers: Iterable<string>): Promise<Vendor> {
     const kind = kindOf(side, mode)
     const template = await loadKind(kind)
-    const versions = await templateVersions()
     const dependencies = manifest.dependencies
     const entries = new Map<string, string>()
     const files = new Map<string, string>()
     const errors: string[] = []
     const queue = [...specifiers]
-    const prebuilt = (name: string) => versions.get(name) === dependencies[name]
+    const prebuilt = (name: string) => TEMPLATE_VERSIONS.get(name) === dependencies[name]
     const templatePath = (file: string) => `${VENDOR}/${template.id}/${kind}/${file}`
 
     for (let specifier = queue.shift(); specifier !== undefined; specifier = queue.shift()) {
@@ -106,7 +96,7 @@ export class Packages {
         const file = template.specifiers[specifier]
 
         if (file === undefined) {
-          errors.push(`"${specifier}" isn't available in the ${side === "page" ? "page" : "server"}.`)
+          errors.push(`"${specifier}" isn't available in the ${side}.`)
           continue
         }
 
@@ -118,7 +108,7 @@ export class Packages {
         const range = dependencies[name]
         // Declarations-only packages (@types/…) never load at runtime, wherever package.json lists them.
         const externals = Object.keys(dependencies).filter((other) => other !== name && !other.startsWith("@types/")).sort()
-        const query = new URLSearchParams({ target: side === "page" ? "es2022" : "denonext" })
+        const query = new URLSearchParams({ target: side === "page" ? TARGET : "denonext" })
 
         if (externals.length > 0) query.set("external", externals.join(","))
         const url = `${ESM}/${name}@${range}${specifier.slice(name.length)}?bundle${mode === "development" && side === "page" ? "&dev" : ""}&${query}`
@@ -159,7 +149,7 @@ export class Packages {
 
     for (const specifier of importsOf(text)) {
       if (specifier.startsWith("/")) local.set(specifier, await this.#download(`${ESM}${specifier}`, files, queue))
-      else if (!specifier.startsWith(".") && !specifier.startsWith("node:")) queue.push(specifier)
+      else if (!specifier.startsWith(".") && !isBuiltIn(specifier)) queue.push(specifier)
     }
 
     files.set(path, rewrite(text, (specifier) => (local.has(specifier) ? relativePath(path, local.get(specifier)!) : undefined)))
@@ -185,16 +175,15 @@ export class Packages {
 
   /** The declarations the checker reads ("node_modules/react/index.d.ts" → text). */
   async types(manifest: Manifest): Promise<Map<string, string>> {
-    const versions = await templateVersions()
     const wanted = { ...manifest.devDependencies, ...manifest.dependencies }
-    const fromTemplate = new Set(Object.keys(wanted).filter((name) => versions.get(name) === wanted[name]))
+    const fromTemplate = new Set(Object.keys(wanted).filter((name) => TEMPLATE_VERSIONS.get(name) === wanted[name]))
     const others = Object.entries(wanted).filter(([name]) => !fromTemplate.has(name)).sort(([a], [b]) => a.localeCompare(b))
     const types = new Map<string, string>()
 
     // The template's packages and theirs (csstype under @types/react), except a package the app
     // asks for another version of.
     for (const [path, text] of Object.entries((await import("./generated/types.json")).default)) {
-      const name = packageName(path.slice("node_modules/".length))
+      const name = packageName(path.slice(NODE_MODULES.length))
 
       if (wanted[name] === undefined || fromTemplate.has(name)) types.set(path, text)
     }
@@ -216,39 +205,6 @@ export class Packages {
 
     return types
   }
-}
-
-/** The specifiers a module imports (statically or with a literal import()). */
-export function importsOf(code: string): string[] {
-  const [imports] = parseImports(code)
-
-  return imports.flatMap((entry) => (entry.n === undefined || entry.d === -2 ? [] : [entry.n]))
-}
-
-/** What `code` imports as it loads (not its import() calls, which load later if at all). */
-export function staticImportsOf(code: string): string[] {
-  const [imports] = parseImports(code)
-
-  return imports.flatMap((entry) => (entry.n === undefined || entry.d !== -1 ? [] : [entry.n]))
-}
-
-/** `code` with each import `to` maps replaced (left as it is where `to` gives undefined). */
-export function rewrite(code: string, to: (specifier: string) => string | undefined): string {
-  const [imports] = parseImports(code)
-  let result = code
-
-  // From the end, so earlier positions stay put.
-  for (const entry of [...imports].reverse()) {
-    if (entry.n === undefined || entry.d === -2) continue
-    const target = to(entry.n)
-
-    if (target === undefined) continue
-    // A dynamic import's range is the whole argument, quotes included.
-    const replacement = entry.d > -1 ? JSON.stringify(target) : target
-    result = result.slice(0, entry.s) + replacement + result.slice(entry.e)
-  }
-
-  return result
 }
 
 // "https://esm.sh/@emotion/is-prop-valid?target=es2022" → "_vendor/esm/@emotion/is-prop-valid~target=es2022.mjs"
@@ -299,13 +255,13 @@ async function installTypes(wanted: [string, string][], skip: Set<string>): Prom
 
     if (!tarball.ok || tarball.body === null) throw new PackageError(`Couldn't download "${name}" (${tarball.status}).`)
 
-    for await (const { path, text } of readTar(tarball.body.pipeThrough(new DecompressionStream("gzip")), (path) => /\.d\.[cm]?ts$|(^|\/)package\.json$/.test(path))) {
+    for await (const { path, text } of readTar(tarball.body.pipeThrough(new DecompressionStream("gzip")), (path) => DECLARATION.test(path))) {
       // Inside the tarball everything is under one folder ("package/").
       const inside = path.slice(path.indexOf("/") + 1)
       size += text.length
 
       if (size > MAX_TYPES) throw new PackageError("These packages' declarations are too large to check.")
-      files.set(`node_modules/${name}/${inside}`, text)
+      files.set(`${NODE_MODULES}${name}/${inside}`, text)
     }
 
     for (const dependency of Object.entries(release.dependencies ?? {})) queue.push(dependency)

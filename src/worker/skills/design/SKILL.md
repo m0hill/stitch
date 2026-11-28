@@ -2,7 +2,7 @@
 description: Design and build polished websites and web apps tailored to the brief: layout, color, typography, imagery and motion. Load before building an app or changing how it looks.
 ---
 
-<!-- Adapted from Google's gemini-frontend-design skill (github.com/google-gemini/demolab, Apache-2.0): the theme lives in index.html, and there is no image tool or browser. -->
+<!-- Adapted from Google's gemini-frontend-design skill (github.com/google-gemini/demolab, Apache-2.0): the theme lives in index.html, there is no image tool, and look_at_app shows the result. -->
 
 # Frontend Design
 

@@ -1,24 +1,22 @@
 import { ExternalLink } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
-import { chatGptStates, paths, type ChatGptState } from "../protocol"
+import { fetchJson } from "../lib/http"
+import { chatGptStates, paths, type ChatGptState, type FinishSignIn } from "../protocol"
 import { buttonClass } from "./ui"
 
 // Without a body, POST starts a sign-in.
-async function chatgpt(method: "GET" | "POST", body?: { callback: string }): Promise<ChatGptState> {
-  const response = await fetch(paths.chatgpt, body === undefined ? { method } : { method, body: JSON.stringify(body) })
-  const state: unknown = response.ok ? await response.json() : undefined
+const chatgpt = (method: "GET" | "POST", body?: FinishSignIn) =>
+  fetchJson(paths.chatgpt, chatGptStates, body === undefined ? { method } : { method, body: JSON.stringify(body) })
 
-  if (!chatGptStates.check(state)) throw new Error(`${paths.chatgpt}: ${response.status}`)
-
-  return state
-}
-
-/** The ChatGPT login. */
+/**
+ * The ChatGPT login. Building runs on the ChatGPT plan: `ready` is false once it's known not to be
+ * connected, so nothing can be asked for until it is.
+ */
 export function useChatGpt() {
   const [state, setState] = useState<ChatGptState>()
 
   const run = useCallback(
-    (method: "GET" | "POST", body?: { callback: string }) =>
+    (method: "GET" | "POST", body?: FinishSignIn) =>
       chatgpt(method, body).then(setState, () =>
         setState((current) => current && { connected: false, signIn: { ...current.signIn, error: "Couldn't reach Stitch." } }),
       ),
@@ -31,6 +29,8 @@ export function useChatGpt() {
 
   return {
     state,
+    /** Undefined until known. */
+    connected: state?.connected,
     signIn: () => void run("POST"),
     finish: (callback: string) => run("POST", { callback }),
   }

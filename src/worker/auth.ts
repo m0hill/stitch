@@ -2,7 +2,9 @@ import { DurableObject } from "cloudflare:workers"
 import type { Credential, CredentialInfo, CredentialStore } from "@earendil-works/pi-ai"
 import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth"
 import { compile, num, obj, str } from "@earendil-works/pi-schema"
-import type { ChatGptState } from "../protocol"
+import { finishSignIns, type ChatGptState } from "../protocol"
+import { PROVIDER } from "./models"
+import { Turns } from "./turns"
 
 // pi-ai finds its OAuth code (token refresh) through import.meta.url, which a bundled Worker lacks;
 // registering the flows statically, as pi's standalone Bun build does, sidesteps that.
@@ -11,7 +13,6 @@ registerBunOAuthFlows()
 type Credentials = Record<string, Credential>
 
 const KEY = "credentials"
-const PROVIDER = "openai"
 const PENDING_KEY = "sign-in"
 
 const DEVICE_KEY = "device"
@@ -129,18 +130,11 @@ async function finish(pending: Pending, address: string): Promise<Credential> {
 // 127.0.0.1:1455, where a local app would be listening; a server can't be, so the page there fails to
 // load and the owner pastes its address into Stitch, which finishes the login with it.
 export class AuthDO extends DurableObject<Env> {
-  #chain: Promise<unknown> = Promise.resolve()
+  // One write at a time, including the refresh request the callback makes.
+  readonly #writes = new Turns()
 
   async #load(): Promise<Credentials> {
     return (await this.ctx.storage.get<Credentials>(KEY)) ?? {}
-  }
-
-  // One write at a time, including the refresh request the callback makes.
-  #serialize<T>(task: () => Promise<T>): Promise<T> {
-    const run = this.#chain.then(task, task)
-    this.#chain = run.catch(() => undefined)
-
-    return run
   }
 
   async read(providerId: string): Promise<Credential | undefined> {
@@ -159,7 +153,7 @@ export class AuthDO extends DurableObject<Env> {
     providerId: string,
     fn: (current: Credential | undefined) => Promise<Credential | undefined>,
   ): Promise<Credential | undefined> {
-    return await this.#serialize(async () => {
+    return await this.#writes.take(async () => {
       const credentials = await this.#load()
       const next = await fn(credentials[providerId])
 
@@ -182,7 +176,7 @@ export class AuthDO extends DurableObject<Env> {
   }
 
   async remove(providerId: string): Promise<void> {
-    await this.#serialize(async () => {
+    await this.#writes.take(async () => {
       const { [providerId]: _removed, ...rest } = await this.#load()
       await this.ctx.storage.put(KEY, rest)
     })
@@ -216,7 +210,7 @@ export class AuthDO extends DurableObject<Env> {
 
     try {
       const credential = await finish(pending, address)
-      await this.#serialize(async () => {
+      await this.#writes.take(async () => {
         await this.ctx.storage.put(KEY, { ...(await this.#load()), [PROVIDER]: credential })
         await this.ctx.storage.delete(PENDING_KEY)
       })
@@ -249,8 +243,6 @@ const authObject = (env: Env) => env.AUTH.get(env.AUTH.idFromName("global"))
 /** Every project's way to the one ChatGPT login. */
 export const credentials = (env: Env): CredentialStore => storeOf(authObject(env))
 
-const finishRequests = compile(obj({ callback: str() }))
-
 /** Answers paths.chatgpt. */
 export async function chatgptRoute(request: Request, env: Env): Promise<Response> {
   const auth = authObject(env)
@@ -260,5 +252,5 @@ export async function chatgptRoute(request: Request, env: Env): Promise<Response
   if (request.method !== "POST") return new Response("Use GET or POST", { status: 405 })
   const body: unknown = await request.json().catch(() => undefined)
 
-  return Response.json(finishRequests.check(body) ? await auth.finishSignIn(body.callback) : await auth.signIn())
+  return Response.json(finishSignIns.check(body) ? await auth.finishSignIn(body.callback) : await auth.signIn())
 }

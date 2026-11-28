@@ -1,4 +1,5 @@
-import { inkStyle, WORDMARK } from "../lib/voice"
+import { WORDMARK } from "../brand"
+import { inkStyle } from "../lib/voice"
 
 export function Wordmark() {
   return (

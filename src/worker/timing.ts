@@ -27,14 +27,3 @@ export class Timing {
     return timed
   }
 }
-
-let found: Promise<string> | undefined
-
-/** The Cloudflare location this code runs in ("MRS"), looked up once per isolate. */
-export function location(): Promise<string> {
-  found ??= fetch("https://www.cloudflare.com/cdn-cgi/trace")
-    .then(async (response) => /^colo=(\w+)$/m.exec(await response.text())?.[1] ?? "unknown")
-    .catch(() => "unknown")
-
-  return found
-}
