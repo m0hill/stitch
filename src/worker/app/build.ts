@@ -3,7 +3,7 @@ import { compile, map, obj, opt, str } from "@earendil-works/pi-schema"
 import { transform } from "sucrase"
 import { APP_ERROR, imageType } from "../../protocol"
 import { APP_LAYOUT } from "./layout"
-import { importsOf, PackageError, Packages, rewrite, VENDOR, type Manifest, type Mode, type Side } from "./packages/packages"
+import { importsOf, PackageError, Packages, rewrite, staticImportsOf, VENDOR, type Manifest, type Mode, type Side } from "./packages/packages"
 import { folderOf, normalize, relativePath } from "./packages/paths"
 
 // Turns the app's files (laid out as APP_LAYOUT) into what the preview serves, without bundling:
@@ -107,8 +107,10 @@ export class AppBuilder {
       const served = new Map<string, string | Uint8Array<ArrayBuffer>>()
       const publicPath = (path: string) => `/${path.slice(APP_LAYOUT.public.length)}`
 
+      const preloads = loadedWith(page, outputPath(APP_LAYOUT.client))
+
       for (const [path, text] of texts) {
-        if (path === APP_LAYOUT.page) served.set(`/${path}`, withErrorReporting(text))
+        if (path === APP_LAYOUT.page) served.set(`/${path}`, withPageHead(text, preloads))
         else if (path.startsWith(APP_LAYOUT.public)) served.set(publicPath(path), text)
       }
 
@@ -292,13 +294,37 @@ const ERROR_REPORTING = `<script>(() => {
   addEventListener("unhandledrejection", (event) => send(event.reason?.stack ?? event.reason));
 })()</script>`
 
-function withErrorReporting(html: string): string {
+// The page's head with the error reporting, and every module the page loads listed up front: the
+// browser fetches them all at once instead of finding each only once the one importing it arrives.
+function withPageHead(html: string, preloads: string[]): string {
+  const added = `${ERROR_REPORTING}${preloads.map((path) => `<link rel="modulepreload" href="./${path}">`).join("")}`
   const head = html.search(/<head[^>]*>/i)
 
-  if (head === -1) return `${ERROR_REPORTING}${html}`
+  if (head === -1) return `${added}${html}`
   const end = html.indexOf(">", head) + 1
 
-  return `${html.slice(0, end)}${ERROR_REPORTING}${html.slice(end)}`
+  return `${html.slice(0, end)}${added}${html.slice(end)}`
+}
+
+// Every module `entry` loads with it, by output path, `entry` first.
+function loadedWith(modules: ReadonlyMap<string, string>, entry: string): string[] {
+  const found = new Set<string>()
+  const queue = [entry]
+
+  for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
+    const code = modules.get(path)
+
+    if (found.has(path) || code === undefined) continue
+    found.add(path)
+
+    for (const specifier of staticImportsOf(code)) {
+      const target = specifier.startsWith(".") ? normalize(folderOf(path) + specifier) : null
+
+      if (target !== null) queue.push(target)
+    }
+  }
+
+  return [...found]
 }
 
 /** Shown in the preview when the app doesn't build; it reports the build error like a crash. */

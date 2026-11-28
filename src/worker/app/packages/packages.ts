@@ -225,6 +225,13 @@ export function importsOf(code: string): string[] {
   return imports.flatMap((entry) => (entry.n === undefined || entry.d === -2 ? [] : [entry.n]))
 }
 
+/** What `code` imports as it loads (not its import() calls, which load later if at all). */
+export function staticImportsOf(code: string): string[] {
+  const [imports] = parseImports(code)
+
+  return imports.flatMap((entry) => (entry.n === undefined || entry.d !== -1 ? [] : [entry.n]))
+}
+
 /** `code` with each import `to` maps replaced (left as it is where `to` gives undefined). */
 export function rewrite(code: string, to: (specifier: string) => string | undefined): string {
   const [imports] = parseImports(code)

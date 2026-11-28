@@ -68,6 +68,16 @@ function Builder() {
   const { state, prompt, stop, continueRun, configure } = useProject(id)
   const chatgpt = useChatGpt()
   const [pane, setPane] = useState<Pane>("preview")
+  // Both panes stay alive once shown, so switching back shows them as they were, without loading
+  // again. The code waits until it's first opened: its highlighter is large.
+  const [codeOpened, setCodeOpened] = useState(false)
+
+  const showPane = (next: Pane) => {
+    setPane(next)
+
+    if (next === "code") setCodeOpened(true)
+  }
+
   const [device, setDevice] = useState<Device>("desktop")
   const [reloadKey, setReloadKey] = useState(0)
   const [mobileView, setMobileView] = useState<"chat" | "app">("chat")
@@ -126,7 +136,7 @@ function Builder() {
         <div className="flex shrink-0 items-center gap-1.5 px-3 py-2.5 sm:px-4">
           <Segmented
             value={pane}
-            onChange={setPane}
+            onChange={showPane}
             options={[
               { value: "preview", label: "Preview", icon: <Eye className="size-4" /> },
               { value: "code", label: "Code", icon: <Code2 className="size-4" /> },
@@ -157,9 +167,12 @@ function Builder() {
         </div>
 
         <div className="min-h-0 flex-1 px-3 pb-3 sm:px-4 sm:pb-4">
-          {pane === "code" ? (
-            <CodeView id={id} version={state.version} />
-          ) : (
+          {codeOpened && (
+            <div className={`size-full ${pane === "code" ? "" : "hidden"}`}>
+              <CodeView id={id} version={state.version} />
+            </div>
+          )}
+          <div className={`size-full ${pane === "preview" ? "" : "hidden"}`}>
             <Preview
               id={id}
               version={state.version}
@@ -168,7 +181,7 @@ function Builder() {
               busy={state.chat.busy}
               onFix={(error) => prompt(`The app shows this error. Please fix it.\n\n${error}`, [])}
             />
-          )}
+          </div>
         </div>
       </main>
     </div>

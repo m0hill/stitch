@@ -15,7 +15,14 @@ type Props = {
 }
 
 export function Preview({ id, version, device, reloadKey, busy, onFix }: Props) {
-  const src = `${paths.preview(id)}?v=${encodeURIComponent(version)}&r=${reloadKey}`
+  // The preview starts loading before the live connection names the current version (""), and
+  // what it loads is that version: the first one named doesn't load it again.
+  const [startedBlank] = useState(version === "")
+  const [firstNamed, setFirstNamed] = useState<string>()
+
+  if (startedBlank && firstNamed === undefined && version !== "") setFirstNamed(version)
+  const pageVersion = startedBlank && (version === "" || version === firstNamed) ? "" : version
+  const src = `${paths.preview(id)}?v=${encodeURIComponent(pageVersion)}&r=${reloadKey}`
   // The page on screen, while the next one loads out of sight and takes its place once loaded,
   // so each change appears without a blank flash. While the builder works, a page that reports an
   // error is a change in progress: the last working one stays up.
