@@ -148,9 +148,6 @@ export class Published {
       }
 
       const builder = this.#builder(copy)
-      // The copy holds the files the preview has at `source`: when the preview has built them, its
-      // build serves, and bundling again (memory enough to get the project reset) is skipped.
-      await AppBuilder.share(this.#db, { owner: "preview", version: source }, { owner: "published", version: String(copy) })
       const build = await (await builder).build()
 
       if (!build.ok) return await this.#drop(copy, "The app has a problem to fix first: ask the builder to fix it, then publish.")
@@ -198,7 +195,7 @@ export class Published {
         ),
     }
 
-    return AppBuilder.open(source, this.#db, "published")
+    return AppBuilder.open(source, this.#db, "production")
   }
 
   #inTurn<T>(action: () => Promise<T>): Promise<T> {

@@ -4,11 +4,11 @@ export const APP_LAYOUT = {
   page: "index.html",
   /** Served at the app's root as they are (styles.css, icons). */
   public: "public/",
-  /** TypeScript, bundled and checked. */
+  /** TypeScript, each file made JavaScript on its own (build.ts) and checked. */
   sources: "src/",
-  /** Bundled for the browser as main.js, which the page loads. */
+  /** The page's code, served as main.js, which the page loads. */
   client: "src/main.tsx",
-  /** Bundled as the app's server, for every request that isn't a file. */
+  /** The app's server, for every request that isn't a file. */
   server: "src/server.ts",
   /** The app itself, the file to show first. */
   main: "src/App.tsx",

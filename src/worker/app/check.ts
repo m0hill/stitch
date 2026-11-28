@@ -2,7 +2,6 @@ import { hook, ToolTask, type HookRegistration } from "@earendil-works/pi-durabl
 import { FILE_CHANGING_TOOLS } from "../tools"
 import type { SqliteFs } from "../vfs"
 import type { AppBuilder } from "./build"
-import { loadChecker } from "./checker/load"
 import type { LookProblem } from "./checker/look"
 
 // After each change to the files, the agent learns whether the app still builds and whether its
@@ -44,9 +43,9 @@ async function report(builder: AppBuilder, fs: SqliteFs, told: Set<string>): Pro
   const build = await builder.build()
 
   if (!build.ok) return `The app doesn't build now (fine if files it needs are still to come):\n${build.error}`
-  // TypeScript is large: loaded only once a build is checked.
-  const { check } = await loadChecker()
-  const { problems, look, fixed } = await check(build.sources)
+  // Loaded once something is checked: serving an app never needs it.
+  const { check } = await import("./checker/index")
+  const { problems, look, fixed } = check(await builder.checkSources())
 
   for (const [path, text] of fixed) await fs.writeAppFile(path, text)
   // The agent's copy of a fixed file is now out of date, so an edit to it could miss.

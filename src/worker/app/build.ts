@@ -1,27 +1,33 @@
-import {
-  buildAssetManifest,
-  createApp,
-  createMemoryStorage,
-  InMemoryFileSystem,
-  installDependencies,
-  type AssetStorage,
-  type CreateAppResult,
-} from "@cloudflare/worker-bundler"
 import type { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
+import { compile, map, obj, opt, str } from "@earendil-works/pi-schema"
+import { transform } from "sucrase"
 import { APP_ERROR, imageType } from "../../protocol"
 import { APP_LAYOUT } from "./layout"
+import { importsOf, PackageError, Packages, rewrite, VENDOR, type Manifest, type Mode, type Side } from "./packages/packages"
+import { folderOf, normalize, relativePath } from "./packages/paths"
 
-// Turns the app's files (laid out as APP_LAYOUT) into what the preview serves.
+// Turns the app's files (laid out as APP_LAYOUT) into what the preview serves, without bundling:
+// each source file becomes JavaScript on its own (Sucrase strips the types, in milliseconds and
+// little memory), its imports pointed at the other files and at its packages' modules
+// (packages.ts), and the browser and the loader read them as separate modules.
+
 export type Build =
   | {
       ok: true
       version: string
-      app: Bundle
-      assets: AssetStorage
-      /** Every text file it was made from by path (the page and stylesheets too), installed packages under node_modules/. */
-      sources: ReadonlyMap<string, string>
+      /** What the browser fetches, by path ("/index.html", "/main.js", "/_vendor/…"). */
+      page: ReadonlyMap<string, string | Uint8Array<ArrayBuffer>>
+      server: AppServer
     }
   | { ok: false; error: string }
+
+/** The app's server as the loader takes it. */
+export type AppServer = {
+  /** Changes only when the server's code does, so editing the page keeps it running. */
+  version: string
+  mainModule: string
+  modules: Record<string, string>
+}
 
 /** The files an app is built from: the project's own (SqliteFs) or a published copy. */
 export type AppSource = {
@@ -30,61 +36,35 @@ export type AppSource = {
   appContents(): Promise<{ path: string; data: Uint8Array<ArrayBuffer> }[]>
 }
 
-/** What the preview serves from a build. */
-type Bundle = Pick<CreateAppResult, "mainModule" | "modules" | "assets" | "assetManifest" | "assetConfig">
+type Module = { text: string; code: string }
 
-// A build's parts as rows: modules are text, an object (JSON) or bytes; assets text or bytes.
-type BundleRow = { kind: "main" | "config" | "module" | "module-object" | "module-data" | "asset"; name: string; text: string | null; data: ArrayBuffer | null }
+/** The app's files by path: text, and pictures (served as they are). */
+type AppFiles = { texts: ReadonlyMap<string, string>; images: ReadonlyMap<string, Uint8Array<ArrayBuffer>> }
 
 const decoder = new TextDecoder()
 
-// Installed packages by package.json, shared by every project in this isolate.
-const installed = new Map<string, Promise<Map<string, string>>>()
+const SOURCE = /\.(tsx?|jsx?|json)$/
+const RESOLVED = ["", ".ts", ".tsx", ".js", ".jsx", ".json", "/index.ts", "/index.tsx", "/index.js"]
+
+class BuildError extends Error {}
 
 export class AppBuilder {
   readonly #source: AppSource
-  readonly #db: DurableObjectSqliteDatabase
-  readonly #owner: string
+  readonly #packages: Packages
+  readonly #mode: Mode
   #last: { version: string; build: Promise<Build> } | undefined
+  // Each source file's JavaScript, made again only when its text changes.
+  readonly #compiled = new Map<string, Module>()
 
-  private constructor(source: AppSource, db: DurableObjectSqliteDatabase, owner: string) {
+  private constructor(source: AppSource, packages: Packages, mode: Mode) {
     this.#source = source
-    this.#db = db
-    this.#owner = owner
+    this.#packages = packages
+    this.#mode = mode
   }
 
-  /** `owner` names this builder among those sharing `db` (the preview, the published copy). */
-  static async open(source: AppSource, db: DurableObjectSqliteDatabase, owner: "preview" | "published"): Promise<AppBuilder> {
-    // The packages each builder uses, kept so a woken project needn't download them again.
-    await db.exec(
-      "CREATE TABLE IF NOT EXISTS app_packages (manifest TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (manifest, path))",
-    )
-    await db.exec("CREATE TABLE IF NOT EXISTS package_users (owner TEXT PRIMARY KEY, manifest TEXT NOT NULL)")
-    // Each builder's latest build. Bundling takes over a second of CPU and leaves the bundler's
-    // memory behind, enough to get the project reset (dropping its browsers' connections), so a
-    // woken project serves what it built before.
-    await db.exec(
-      "CREATE TABLE IF NOT EXISTS app_builds (owner TEXT NOT NULL, version TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, text TEXT, data BLOB, PRIMARY KEY (owner, kind, name))",
-    )
-
-    return new AppBuilder(source, db, owner)
-  }
-
-  /**
-   * Gives `owner` the build another builder sharing `db` stored for the same files, so it needn't
-   * bundle them again: publishing reuses the preview's build.
-   */
-  static async share(db: DurableObjectSqliteDatabase, from: { owner: string; version: string }, to: { owner: string; version: string }): Promise<void> {
-    await db.transaction(async (tx) => {
-      await tx.run("DELETE FROM app_builds WHERE owner = ?", to.owner)
-      await tx.run(
-        "INSERT INTO app_builds (owner, version, kind, name, text, data) SELECT ?, ?, kind, name, text, data FROM app_builds WHERE owner = ? AND version = ?",
-        to.owner,
-        to.version,
-        from.owner,
-        from.version,
-      )
-    })
+  /** "development" while building (React's warnings), "production" for a published app. */
+  static async open(source: AppSource, db: DurableObjectSqliteDatabase, mode: Mode): Promise<AppBuilder> {
+    return new AppBuilder(source, await Packages.open(db), mode)
   }
 
   /** The build of the source's current files, made once per version. */
@@ -98,168 +78,205 @@ export class AppBuilder {
     return await this.#last.build
   }
 
+  /** What the checker reads: every text file by path, with the packages' declarations under node_modules/. */
+  async checkSources(): Promise<Map<string, string>> {
+    const { texts } = await this.#files()
+
+    return new Map([...texts, ...(await this.#packages.types(manifestOf(texts)))])
+  }
+
+  async #files(): Promise<AppFiles> {
+    const texts = new Map<string, string>()
+    const images = new Map<string, Uint8Array<ArrayBuffer>>()
+
+    for (const { path, data } of await this.#source.appContents()) {
+      if (imageType(path) === undefined) texts.set(path, decoder.decode(data))
+      else images.set(path, data)
+    }
+
+    return { texts, images }
+  }
+
   async #make(version: string): Promise<Build> {
     try {
-      const files = new InMemoryFileSystem()
-      const assets: Record<string, string | ArrayBuffer> = {}
-      const sources = new Map<string, string>()
+      const { texts, images } = await this.#files()
+      const manifest = manifestOf(texts)
+      const page = await this.#side(texts, manifest, "page")
+      const server = await this.#side(texts, manifest, "server")
+      const served = new Map<string, string | Uint8Array<ArrayBuffer>>()
+      const publicPath = (path: string) => `/${path.slice(APP_LAYOUT.public.length)}`
 
-      for (const { path, data } of await this.#source.appContents()) {
-        if (imageType(path) === undefined) sources.set(path, decoder.decode(data))
-
-        if (path === APP_LAYOUT.page) assets[`/${path}`] = withErrorReporting(decoder.decode(data))
-        else if (path.startsWith(APP_LAYOUT.public)) assets[`/${path.slice(APP_LAYOUT.public.length)}`] = data.buffer
-        else files.write(path, decoder.decode(data))
+      for (const [path, text] of texts) {
+        if (path === APP_LAYOUT.page) served.set(`/${path}`, withErrorReporting(text))
+        else if (path.startsWith(APP_LAYOUT.public)) served.set(publicPath(path), text)
       }
 
-      const manifest = files.read("package.json")
+      for (const [path, data] of images) if (path.startsWith(APP_LAYOUT.public)) served.set(publicPath(path), data)
 
-      if (manifest === null) throw new Error("package.json is missing.")
-      await this.#db.run(
-        "INSERT INTO package_users (owner, manifest) VALUES (?, ?) ON CONFLICT (owner) DO UPDATE SET manifest = excluded.manifest",
-        this.#owner,
-        manifest,
-      )
+      for (const [path, code] of page) served.set(`/${path}`, code)
+      const main = outputPath(APP_LAYOUT.server)
+      const modules = Object.fromEntries(server)
 
-      for (const [path, text] of await this.#packages(manifest)) {
-        files.write(path, text)
-        sources.set(path, text)
-      }
-
-      checkImports(files)
-
-      const app = (await this.#stored(version)) ?? (await this.#bundle(version, files, assets))
-
-      return { ok: true, version, app, assets: createMemoryStorage(app.assets), sources }
+      return { ok: true, version, page: served, server: { version: await digest(modules), mainModule: main, modules } }
     } catch (error) {
-      return { ok: false, error: (error instanceof Error ? error.message : String(error)).slice(0, MAX_ERROR) }
+      if (!(error instanceof BuildError || error instanceof PackageError)) throw error
+
+      return { ok: false, error: error.message.slice(0, MAX_ERROR) }
     }
   }
 
-  async #bundle(version: string, files: InMemoryFileSystem, assets: Record<string, string | ArrayBuffer>): Promise<Bundle> {
-    const app = await createApp({
-      files,
-      server: APP_LAYOUT.server,
-      client: APP_LAYOUT.client,
-      jsx: "automatic",
-      jsxImportSource: "react",
-      assets,
-    })
+  // One side's modules by output path, from its entry and everything it imports, with the
+  // packages' modules under VENDOR.
+  async #side(texts: ReadonlyMap<string, string>, manifest: Manifest, side: Side): Promise<Map<string, string>> {
+    const entry = side === "page" ? APP_LAYOUT.client : APP_LAYOUT.server
+    const modules = new Map<string, Module>()
+    const imports = new Map<string, Map<string, string>>()
+    const packages = new Set<string>()
+    const errors: string[] = []
+    const queue: string[] = [entry]
 
-    const rows: BundleRow[] = [
-      { kind: "main", name: "", text: app.mainModule, data: null },
-      { kind: "config", name: "", text: JSON.stringify(app.assetConfig ?? null), data: null },
-      ...Object.entries(app.modules).map(([name, module]): BundleRow =>
-        !(module instanceof Object)
-          ? { kind: "module", name, text: module, data: null }
-          : module.data === undefined
-            ? { kind: "module-object", name, text: JSON.stringify(module), data: null }
-            : { kind: "module-data", name, text: null, data: module.data },
-      ),
-      ...Object.entries(app.assets).map(([name, asset]): BundleRow =>
-        asset instanceof ArrayBuffer ? { kind: "asset", name, text: null, data: asset } : { kind: "asset", name, text: asset, data: null },
-      ),
-    ]
+    if (!texts.has(entry)) throw new BuildError(`${entry} is missing.`)
 
-    await this.#db.transaction(async (tx) => {
-      await tx.run("DELETE FROM app_builds WHERE owner = ?", this.#owner)
+    for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
+      if (modules.has(path)) continue
+      const module = this.#compile(path, texts.get(path))
+      modules.set(path, module)
+      const targets = new Map<string, string>()
+      imports.set(path, targets)
 
-      for (const row of rows) {
-        await tx.run(
-          "INSERT INTO app_builds (owner, version, kind, name, text, data) VALUES (?, ?, ?, ?, ?, ?)",
-          this.#owner,
-          version,
-          row.kind,
-          row.name,
-          row.text,
-          row.data === null ? null : new Uint8Array(row.data),
-        )
+      for (const specifier of importsOf(module.code)) {
+        const problem = specifierProblem(specifier, side)
+
+        if (problem !== undefined) {
+          errors.push(`${path} imports "${specifier}": ${problem}`)
+          continue
+        }
+
+        if (isBuiltIn(specifier)) continue
+
+        if (!specifier.startsWith(".")) {
+          packages.add(specifier)
+          continue
+        }
+
+        const found = resolve(texts, folderOf(path), specifier)
+
+        if (found === undefined) errors.push(`${path} imports "${specifier}", which doesn't exist.`)
+        else {
+          targets.set(specifier, found)
+          queue.push(found)
+        }
       }
-    })
-
-    return app
-  }
-
-  async #stored(version: string): Promise<Bundle | undefined> {
-    const rows = await this.#db.all<BundleRow>(
-      "SELECT kind, name, text, data FROM app_builds WHERE owner = ? AND version = ?",
-      this.#owner,
-      version,
-    )
-
-    const main = rows.find((row) => row.kind === "main")?.text
-
-    if (main === undefined || main === null) return undefined
-    const modules: Bundle["modules"] = {}
-    const assets: Bundle["assets"] = {}
-    let config: Bundle["assetConfig"]
-
-    for (const { kind, name, text, data } of rows) {
-      if (kind === "config") config = JSON.parse(text ?? "null") ?? undefined
-      else if (kind === "module") modules[name] = text ?? ""
-      else if (kind === "module-object") modules[name] = JSON.parse(text ?? "{}")
-      else if (kind === "module-data") modules[name] = { data: data ?? new ArrayBuffer(0) }
-      else if (kind === "asset") assets[name] = text ?? data ?? ""
     }
 
-    return { mainModule: main, modules, assets, assetManifest: await buildAssetManifest(assets), assetConfig: config }
-  }
+    if (errors.length > 0) throw new BuildError(errors.join("\n"))
+    const vendor = await this.#packages.vendor(manifest, side, this.#mode, packages)
+    const output = new Map(vendor.files)
 
-  #packages(manifest: string): Promise<Map<string, string>> {
-    let packages = installed.get(manifest)
+    for (const [path, module] of modules) {
+      const out = outputPath(path)
+      const targets = imports.get(path)!
+      output.set(
+        out,
+        rewrite(module.code, (specifier) => {
+          const local = targets.get(specifier)
 
-    if (packages === undefined) {
-      packages = this.#load(manifest)
-      installed.set(manifest, packages)
-      packages.catch(() => installed.delete(manifest))
+          if (local !== undefined) return relativePath(out, outputPath(local))
+          const packaged = vendor.entries.get(specifier)
+
+          return packaged === undefined ? undefined : relativePath(out, packaged)
+        }),
+      )
     }
 
-    return packages
+    return output
   }
 
-  async #load(manifest: string): Promise<Map<string, string>> {
-    const stored = await this.#db.all<{ path: string; text: string }>(
-      "SELECT path, text FROM app_packages WHERE manifest = ?",
-      manifest,
-    )
+  #compile(path: string, data: string | undefined): Module {
+    if (data === undefined) throw new BuildError(`${path} is missing.`)
+    const kept = this.#compiled.get(path)
 
-    if (stored.length > 0) return new Map(stored.map((row) => [row.path, row.text]))
+    if (kept?.text === data) return kept
+    let code: string
 
-    const files = new InMemoryFileSystem({ "package.json": manifest })
-    // devDependencies too: the checker needs their types (@types/react).
-    const { warnings } = await installDependencies(files, { dev: true })
-
-    if (warnings.length > 0) throw new Error(`Some packages couldn't be installed:\n${warnings.join("\n")}`)
-    const packages = new Map(files.list("node_modules/").map((path) => [path, files.read(path) ?? ""]))
-    await this.#db.run("DELETE FROM app_packages WHERE manifest NOT IN (SELECT manifest FROM package_users)")
-
-    for (const [path, text] of packages) {
-      await this.#db.run("INSERT INTO app_packages (manifest, path, text) VALUES (?, ?, ?)", manifest, path, text)
+    try {
+      if (path.endsWith(".json")) code = `export default ${JSON.stringify(JSON.parse(data))}\n`
+      else {
+        const transforms: ("typescript" | "jsx")[] = [...(/\.tsx?$/.test(path) ? ["typescript" as const] : []), ...(path.endsWith("x") ? ["jsx" as const] : [])]
+        code = transform(data, { transforms, jsxRuntime: "automatic", production: this.#mode === "production", filePath: path }).code
+      }
+    } catch (error) {
+      throw new BuildError(`${path}: ${error instanceof Error ? error.message : String(error)}`)
     }
 
-    return packages
+    const module = { text: data, code }
+    this.#compiled.set(path, module)
+
+    return module
   }
 }
 
-// The bundler leaves an import it can't find for the browser, which then fails to load the app.
-function checkImports(files: InMemoryFileSystem): void {
-  const missing: string[] = []
+const manifests = compile(obj({ dependencies: opt(map(str())), devDependencies: opt(map(str())) }, { open: true }))
 
-  for (const path of files.list(APP_LAYOUT.sources)) {
-    const code = files.read(path) ?? ""
+function manifestOf(texts: ReadonlyMap<string, string>): Manifest {
+  const text = texts.get("package.json")
 
-    for (const [, specifier = ""] of code.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["']([^"'./][^"']*)["']/g)) {
-      if (specifier.includes(":")) continue
-      const name = specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/")
+  if (text === undefined) throw new BuildError("package.json is missing.")
+  let parsed: unknown
 
-      if (files.read(`node_modules/${name}/package.json`) === null) {
-        missing.push(`${path} imports "${specifier}", which isn't installed: add "${name}" to package.json.`)
-      }
-    }
+  try {
+    parsed = JSON.parse(text)
+  } catch (error) {
+    throw new BuildError(`package.json isn't valid JSON: ${error instanceof Error ? error.message : String(error)}`)
   }
 
-  if (missing.length > 0) throw new Error(missing.join("\n"))
+  if (!manifests.check(parsed)) throw new BuildError("package.json's dependencies should map package names to versions.")
+
+  return { dependencies: parsed.dependencies ?? {}, devDependencies: parsed.devDependencies ?? {} }
 }
+
+const isBuiltIn = (specifier: string) => specifier.startsWith("node:") || specifier.startsWith("cloudflare:")
+
+// Imports the browser can't load or the build can't serve, with what to do instead.
+function specifierProblem(specifier: string, side: Side): string | undefined {
+  if (/\.(css|scss|sass|less)$/.test(specifier)) {
+    return `stylesheets can't be imported: put the CSS in ${APP_LAYOUT.public}styles.css (index.html links it).`
+  }
+
+  if (/\.(svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|mp3|mp4|wav|txt|md)$/.test(specifier)) {
+    return `files can't be imported: put it in ${APP_LAYOUT.public} and use its path ("./name.svg").`
+  }
+
+  if (isBuiltIn(specifier) && side === "page") return "that only exists on the server."
+
+  return undefined
+}
+
+function resolve(files: ReadonlyMap<string, unknown>, folder: string, specifier: string): string | undefined {
+  const base = normalize(folder + specifier)
+
+  if (base === null) return undefined
+
+  // "./lib/db.js" names the TypeScript file "./lib/db.ts", as TypeScript resolves it.
+  for (const candidate of [...RESOLVED.map((suffix) => base + suffix), base.replace(/\.js$/, ".ts"), base.replace(/\.js$/, ".tsx")]) {
+    if (SOURCE.test(candidate) && files.has(candidate)) return candidate
+  }
+
+  return undefined
+}
+
+// "src/lib/db.ts" → "lib/db.js"; JSON keeps its name ("data.json.js") beside a same-named module.
+const outputPath = (path: string) => path.replace(/^src\//, "").replace(/\.json$/, ".json.js").replace(/\.(tsx?|jsx?)$/, ".js")
+
+async function digest(modules: Record<string, string>): Promise<string> {
+  const text = JSON.stringify(Object.entries(modules).sort(([a], [b]) => a.localeCompare(b)))
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))
+
+  return [...new Uint8Array(hash).slice(0, 8)].map((byte) => byte.toString(16).padStart(2, "0")).join("")
+}
+
+/** Whether `path` is a package's module, which never changes at its path. */
+export const isVendored = (path: string) => path.startsWith(`/${VENDOR}/`)
 
 const MAX_ERROR = 4000
 

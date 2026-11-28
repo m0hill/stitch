@@ -1,4 +1,5 @@
 import { APP_LAYOUT } from "./layout"
+import TEMPLATE_PACKAGES from "./packages/template.json"
 
 // The page's theme until the builder gives the app its own: plain on purpose, with the names the
 // design skill and the look checks use.
@@ -30,8 +31,9 @@ export const appTemplate = () => ({
     {
       private: true,
       type: "module",
-      dependencies: { hono: "4.10.4", react: "19.2.0", "react-dom": "19.2.0", zod: "4.6.7" },
-      devDependencies: { "@types/react": "19.2.18", "@types/react-dom": "19.2.7" },
+      // Built ahead with Stitch (scripts/packages.ts), so a new app needs nothing from the internet.
+      dependencies: TEMPLATE_PACKAGES.dependencies,
+      devDependencies: TEMPLATE_PACKAGES.devDependencies,
     },
     null,
     2,

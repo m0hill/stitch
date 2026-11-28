@@ -72,7 +72,7 @@ export class ProjectDO extends DurableObject<Env> {
 
       return fs
     })()
-    this.#builder = this.#fs.then((fs) => AppBuilder.open(fs, db, "preview"))
+    this.#builder = this.#fs.then((fs) => AppBuilder.open(fs, db, "development"))
     this.#published = this.#fs.then((fs) => Published.open(id, db, fs, env))
     this.#title = ProjectTitle.open(db)
   }
