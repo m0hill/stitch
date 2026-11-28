@@ -203,7 +203,7 @@ const ServerMessageSchema = obj({
   /** The app's files' version: changes whenever any file does. */
   version: str(),
   /** Where published apps live, "*" standing for the address: "https://*.example.com". Undefined
-   * when publishing isn't set up (SITE_URL is empty). */
+   * when publishing isn't set up (SITE_URL isn't set). */
   sites: opt(str()),
   /** Undefined until the app is published. `current`: it holds the app's latest files. */
   published: opt(obj({ address: str(), current: bool() })),

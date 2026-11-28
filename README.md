@@ -54,12 +54,13 @@ The password keeps strangers off your ChatGPT plan: pick a long one. Changing it
 
 ### Publishing
 
-Published apps each get an address of their own, so publishing needs a domain on Cloudflare (a `workers.dev` address can't have addresses under it). Until it's set up, the Publish button says so. To turn it on, for a zone `example.com`:
+Published apps each get an address of their own, so publishing needs a domain on Cloudflare (a `workers.dev` address can't have addresses under it). Until it's set up, the Publish button says so. To turn it on, for a domain `example.com`, in the Cloudflare dashboard:
 
-1. Set `SITE_URL` in `wrangler.jsonc` to `https://*.apps.example.com`.
-2. Add a DNS record `*.apps` (type `AAAA`, content `100::`, proxied).
-3. Add a Worker route `*.apps.example.com/*` for the `stitch` Worker (in `wrangler.jsonc` under `routes`, or in the dashboard).
-4. `pnpm run deploy`.
+1. In the domain's **DNS** records, add a record named `*.apps`, type `AAAA`, content `100::`, proxied.
+2. In the `stitch` Worker's **Settings → Domains & Routes**, add the route `*.apps.example.com/*`.
+3. In its **Settings → Variables and Secrets**, add a text variable `SITE_URL` set to `https://*.apps.example.com`.
+
+Deploys keep what you set there (`keep_vars` in `wrangler.jsonc`), so there's nothing to change in the code.
 
 Published apps are public; everything else stays behind the password.
 

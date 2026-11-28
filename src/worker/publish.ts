@@ -11,7 +11,12 @@ import type { SqliteFs } from "./vfs"
 // who has it change the app.
 
 /** Where published apps live ("https://*.example.com"), or undefined when publishing is off. */
-export const sites = (env: Env) => (env.SITE_URL === "" ? undefined : env.SITE_URL)
+export const sites = (env: Env) => {
+  // Unset at runtime until someone types it in the dashboard, whatever its type says.
+  const pattern = env.SITE_URL ?? ""
+
+  return pattern === "" ? undefined : pattern
+}
 
 const siteObject = (env: Env, address: string) => env.SITES.get(env.SITES.idFromName(address))
 
@@ -119,7 +124,7 @@ export class Published {
   /** Publishes the app's files as they are now, at `address`. */
   publish(address: string): Promise<PublishResult> {
     return this.#inTurn(async () => {
-      if (sites(this.#env) === undefined) return { ok: false, error: "Publishing isn't set up: SITE_URL is empty." }
+      if (sites(this.#env) === undefined) return { ok: false, error: "Publishing isn't set up: SITE_URL isn't set." }
 
       if (!ADDRESS.test(address)) {
         return { ok: false, error: "Use lowercase letters, numbers and hyphens, up to 40." }
