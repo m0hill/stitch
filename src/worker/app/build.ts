@@ -12,7 +12,8 @@ import type { Side } from "./packages/prebuilt"
 // little memory), its imports pointed at the other files and at its packages' modules
 // (packages.ts), and the browser and the loader read them as separate modules.
 
-export type Build = ({ ok: true } & AppBuild) | { ok: false; error: string }
+/** A failed build: `lasting` when the files are at fault, not something outside them (esm.sh down). */
+export type Build = ({ ok: true } & AppBuild) | { ok: false; error: string; lasting: boolean }
 
 /** A built app: what its page fetches and what its server runs. */
 export type AppBuild = {
@@ -76,8 +77,13 @@ export class AppBuilder {
     const version = await this.#source.version()
 
     if (this.#last?.version !== version) this.#last = { version, build: this.#make(version) }
+    const last = this.#last
+    const build = await last.build
 
-    return await this.#last.build
+    // Only what the files decide is kept: the next call tries again after a passing failure.
+    if (!build.ok && !build.lasting && this.#last === last) this.#last = undefined
+
+    return build
   }
 
   /** What the checker reads: every text file by path, with the packages' declarations under node_modules/. */
@@ -121,9 +127,12 @@ export class AppBuilder {
 
       return { ok: true, version, page: served, server: { version: await digest(modules), mainModule: main, modules } }
     } catch (error) {
-      if (!(error instanceof BuildError || error instanceof PackageError)) throw error
+      const lasting = error instanceof BuildError || error instanceof PackageError
 
-      return { ok: false, error: error.message.slice(0, MAX_ERROR) }
+      if (!lasting) console.error(error)
+      const message = error instanceof Error ? error.message : String(error)
+
+      return { ok: false, error: (lasting ? message : `The app couldn't be built just now: ${message}`).slice(0, MAX_ERROR), lasting }
     }
   }
 
@@ -136,8 +145,6 @@ export class AppBuilder {
     const packages = new Set<string>()
     const errors: string[] = []
     const queue: string[] = [entry]
-
-    if (!texts.has(entry)) throw new BuildError(`${entry} is missing.`)
 
     for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
       if (modules.has(path)) continue

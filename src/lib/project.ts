@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { lookAtApp } from "./look"
+import { reloadOutdated } from "./outdated"
 import { openSocket, takeEarlySocket } from "../early-socket"
 import { fetchJson, fetchRefusal } from "./http"
 import { appFileTexts, parseServerMessage, paths, type AppFileText, type Attachment, type ClientMessage, type ProjectState, type PublishRequest, type Settings } from "../protocol"
@@ -33,6 +34,13 @@ export function useProject(id: string) {
   const socket = useRef<WebSocket | null>(null)
   const queue = useRef<string[]>([])
 
+  const send = useCallback((message: ClientMessage) => {
+    const text = JSON.stringify(message)
+
+    if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(text)
+    else queue.current.push(text)
+  }, [])
+
   useEffect(() => {
     const first = firstMessages.get(id)
 
@@ -45,18 +53,15 @@ export function useProject(id: string) {
     let attempt = 0
     let timer: ReturnType<typeof setTimeout> | undefined
 
-    const reply = (message: ClientMessage) => {
-      if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(message))
-    }
-
     const receive = (data: string) => {
       const message = parseServerMessage(data)
 
-      // Our own server: anything else is a page older than the server, which reloads after deploys.
-      if (message === undefined) return console.error(`Unexpected message from the project: ${data.slice(0, 200)}`)
+      // Our own server: a message this page can't read is from a newer deploy.
+      if (message === undefined) return reloadOutdated()
 
       if (message.type === "state") return setProject(message)
-      void lookAtApp(id, message).then((looked) => reply({ type: "looked", id: message.id, looked }))
+      // Queued if the socket drops meanwhile: the project waits for it a while.
+      void lookAtApp(id, message).then((looked) => send({ type: "looked", id: message.id, looked }))
     }
 
     const connect = () => {
@@ -93,14 +98,7 @@ export function useProject(id: string) {
       clearTimeout(timer)
       socket.current?.close()
     }
-  }, [id])
-
-  const send = useCallback((message: ClientMessage) => {
-    const text = JSON.stringify(message)
-
-    if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(text)
-    else queue.current.push(text)
-  }, [])
+  }, [id, send])
 
   return {
     project,

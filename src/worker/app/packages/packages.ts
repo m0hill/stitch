@@ -1,6 +1,6 @@
 import type { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
 import { compile, map, obj, opt, str } from "@earendil-works/pi-schema"
-import { maxSatisfying, validRange } from "semver"
+import { maxSatisfying } from "semver"
 import { importsOf, isBuiltIn, relativePath, rewrite } from "./modules"
 import { DECLARATION, NODE_MODULES, packageName, TARGET, type Built, type Kind, type Side } from "./prebuilt"
 import { readTar } from "./tar"
@@ -114,7 +114,8 @@ export class Packages {
         const url = `${ESM}/${name}@${range}${specifier.slice(name.length)}?bundle${mode === "development" && side === "page" ? "&dev" : ""}&${query}`
         entries.set(specifier, await this.#download(url, files, queue))
       } catch (error) {
-        errors.push(`Couldn't get "${specifier}": ${error instanceof Error ? error.message : String(error)}`)
+        if (!(error instanceof PackageError)) throw error
+        errors.push(`Couldn't get "${specifier}": ${error.message}`)
       }
     }
 
@@ -163,7 +164,13 @@ export class Packages {
     if (kept !== undefined) return kept.text
     const response = await fetch(url)
 
-    if (!response.ok) throw new Error(`${response.status} from esm.sh: ${(await response.text()).slice(0, 300)}`)
+    if (!response.ok) {
+      const problem = `${response.status} from esm.sh: ${(await response.text()).slice(0, 300)}`
+
+      // esm.sh failing isn't the package's fault: the build tries again.
+      throw response.status >= 500 ? new Error(problem) : new PackageError(problem)
+    }
+
     const text = await response.text()
 
     // A Durable Object's SQLite holds at most 2 MB in one value.
@@ -245,10 +252,8 @@ async function installTypes(wanted: [string, string][], skip: Set<string>): Prom
 
     if (!packuments.check(packument)) throw new PackageError(`npm's answer for "${name}" wasn't understood.`)
 
-    const version =
-      packument["dist-tags"][range] ?? (validRange(range) === null ? undefined : maxSatisfying(Object.keys(packument.versions), range))
-
-    const release = version === undefined || version === null ? undefined : packument.versions[version]
+    const version = packument["dist-tags"][range] ?? maxSatisfying(Object.keys(packument.versions), range)
+    const release = version === null ? undefined : packument.versions[version]
 
     if (release === undefined) throw new PackageError(`"${name}" has no version matching "${range}".`)
     const tarball = await fetch(release.dist.tarball)

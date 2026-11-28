@@ -259,12 +259,13 @@ export const LOOK_DEVICES = Object.keys(LOOK.devices) as LookDevice[]
 
 const LookDeviceSchema = oneOf(LOOK_DEVICES)
 
-/** What the builder saw of the app: a picture (LOOK.image, base64), the errors the page reported, and why there's no picture when there isn't one. */
-const LookedSchema = obj({
-  image: opt(str({ maxLength: LOOK.image.chars })),
-  errors: arr(str(), { maxItems: LOOK.errors }),
-  problem: opt(str()),
-})
+const lookErrors = arr(str(), { maxItems: LOOK.errors })
+
+/** What the builder saw of the app: a picture (LOOK.image, base64), or why there's none; and the errors the page reported. */
+const LookedSchema = union([
+  obj({ image: str({ maxLength: LOOK.image.chars }), errors: lookErrors }),
+  obj({ problem: str(), errors: lookErrors }),
+])
 
 export type Looked = Static<typeof LookedSchema>
 

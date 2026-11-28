@@ -145,7 +145,7 @@ function Builder({ id }: { id: string }) {
               onSettings={configure}
               connected={connected}
               // Unknown counts as connected here, so writing doesn't wait on the check; starting an app does.
-              ready={chatgpt.connected !== false}
+              ready={chatgpt.state?.connected !== false}
               onPrompt={(draft) => prompt(draft.text, draft.images)}
               onStop={stop}
               onContinue={continueRun}

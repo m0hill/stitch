@@ -29,8 +29,6 @@ export function useChatGpt() {
 
   return {
     state,
-    /** Undefined until known. */
-    connected: state?.connected,
     signIn: () => void run("POST"),
     finish: (callback: string) => run("POST", { callback }),
   }

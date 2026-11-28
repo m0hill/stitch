@@ -155,19 +155,20 @@ const lookTool = (look: (page: string, device: LookDevice) => Promise<Looked>) =
       { open: true },
     ),
     execute: async ({ device, page = "/" }) => {
-      const { image, errors, problem } = await look(page, device)
+      const looked = await look(page, device)
+      const { errors } = looked
       const { width, height } = LOOK.devices[device]
 
       const lines = [
         `${page} on ${device} (${width}×${height}).`,
-        ...(problem === undefined ? [] : [problem]),
+        ...("problem" in looked ? [looked.problem] : []),
         errors.length === 0 ? "The page reported no errors." : `The page reported:\n${errors.map((error) => `- ${error}`).join("\n")}`,
       ]
 
       return {
         output: [
           { type: "text", text: lines.join("\n") },
-          ...(image === undefined ? [] : [{ type: "image" as const, data: image, mimeType: LOOK.image.type }]),
+          ...("image" in looked ? [{ type: "image" as const, data: looked.image, mimeType: LOOK.image.type }] : []),
         ],
       }
     },

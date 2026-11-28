@@ -32,8 +32,7 @@ const TOKEN_TYPES = new Map([
   ["PrivateIdentifier", "PrivateIdentifier"],
 ])
 
-function parseForESLint(code: string, options: { filePath?: string } = {}) {
-  const path = options.filePath ?? "file.tsx"
+function parseForESLint(code: string, { filePath: path }: { filePath: string }) {
   const file = parse(code, { path, lang: path.endsWith(".ts") ? "ts" : "tsx", sourceType: "module", preserveParens: false, tokens: true })
   const error = file.diagnostics.find((diagnostic) => diagnostic.severity === "error")
 

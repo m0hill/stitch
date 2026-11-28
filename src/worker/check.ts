@@ -1,5 +1,6 @@
 import { hook, ToolTask, type HookRegistration } from "@earendil-works/pi-durable"
 import type { AppBuilder } from "./app/build"
+import { PackageError } from "./app/packages/packages"
 import type { LookProblem } from "./app/checker/look"
 import { FILE_CHANGING_TOOLS } from "./tools"
 import type { SqliteFs } from "./vfs"
@@ -45,7 +46,20 @@ async function report(builder: AppBuilder, fs: SqliteFs, told: Set<string>): Pro
   if (!build.ok) return `The app doesn't build now (fine if files it needs are still to come):\n${build.error}`
   // Loaded once something is checked: serving an app never needs it.
   const { check } = await import("./app/checker/index")
-  const { problems, look, fixed } = check(await builder.checkSources())
+  let sources: Map<string, string>
+
+  try {
+    sources = await builder.checkSources()
+  } catch (error) {
+    // A package whose declarations can't be had is the agent's to fix; npm failing isn't, and
+    // the next write checks again.
+    if (error instanceof PackageError) return `The app builds, but its code can't be checked: ${error.message}`
+    console.error(error)
+
+    return "The app builds; its code couldn't be checked just now."
+  }
+
+  const { problems, look, fixed } = check(sources)
 
   for (const [path, text] of fixed) await fs.writeAppFile(path, text)
   // The agent's copy of a fixed file is now out of date, so an edit to it could miss.

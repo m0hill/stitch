@@ -107,7 +107,7 @@ function Home() {
             <Composer
               size="large"
               autoFocus
-              disabled={chatgpt.connected !== true}
+              disabled={chatgpt.state?.connected !== true}
               draft={draft}
               onChange={setDraft}
               placeholder={
@@ -124,7 +124,7 @@ function Home() {
                 <button
                   key={idea.label}
                   type="button"
-                  disabled={chatgpt.connected !== true}
+                  disabled={chatgpt.state?.connected !== true}
                   onClick={() => setDraft({ ...draft, text: idea.prompt })}
                   className="link cursor-pointer py-1 text-[15px] font-medium disabled:pointer-events-none disabled:opacity-40"
                 >

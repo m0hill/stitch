@@ -1,6 +1,7 @@
 import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router"
 import { useEffect, type ReactNode } from "react"
 import { THEME_SCRIPT } from "../components/Theme"
+import { reloadOutdated } from "../lib/outdated"
 import appCss from "../styles.css?url"
 
 export const Route = createRootRoute({
@@ -21,33 +22,12 @@ export const Route = createRootRoute({
   shellComponent: Shell,
 })
 
-// A page opened before a deploy asks for code files the deploy replaced (their names change with
-// their contents), and they're gone: loading the page again gets the new ones.
-const MISSING_CODE = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/
-const RELOADED = "stitch:reloaded-for-missing-code"
-
 function useReloadForMissingCode() {
   useEffect(() => {
-    const reload = () => {
-      // Once a minute at most, so a file that's really missing can't reload forever.
-      const last = Number(sessionStorage.getItem(RELOADED) ?? 0)
+    // Vite's, for any code file that fails to load.
+    window.addEventListener("vite:preloadError", reloadOutdated)
 
-      if (Date.now() - last < 60_000) return
-      sessionStorage.setItem(RELOADED, String(Date.now()))
-      location.reload()
-    }
-
-    const onRejection = (event: PromiseRejectionEvent) => {
-      if (event.reason instanceof Error && MISSING_CODE.test(event.reason.message)) reload()
-    }
-
-    window.addEventListener("vite:preloadError", reload)
-    window.addEventListener("unhandledrejection", onRejection)
-
-    return () => {
-      window.removeEventListener("vite:preloadError", reload)
-      window.removeEventListener("unhandledrejection", onRejection)
-    }
+    return () => window.removeEventListener("vite:preloadError", reloadOutdated)
   }, [])
 }
 

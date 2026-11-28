@@ -50,6 +50,7 @@ export function CodeView({ id, version }: { id: string; version: string }) {
       (loaded) => {
         if (!current) return
         setFiles(loaded)
+        setFailed(false)
         model.resetPaths(loaded.map((file) => file.path))
       },
       () => {
@@ -88,6 +89,7 @@ export function CodeView({ id, version }: { id: string; version: string }) {
         <FileTree model={model} style={TREE_COLORS} className="size-full" />
       </div>
       <div className={`scrollbar-thin min-h-0 min-w-0 flex-1 overflow-auto ${browsing ? "max-sm:hidden" : ""}`}>
+        {failed && <p className="border-b border-border px-4 py-2 text-sm text-muted">Couldn't load the latest code: this may be out of date.</p>}
         {file.text === null ? (
           <div className="grid min-h-full place-items-center p-6 text-sm text-muted">
             {contentType(file.path).startsWith("image/") ? (

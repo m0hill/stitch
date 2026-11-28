@@ -422,30 +422,25 @@ export class ProjectDO extends DurableObject<Env> {
   // Has the person's open builder pages look at the app (lib/look.ts): a browser is what draws it.
   // The first picture counts; with no page open, or none drawing it, the builder carries on without.
   async #look(page: string, device: LookDevice): Promise<Looked> {
-    const sockets = this.ctx.getWebSockets()
-
-    if (sockets.length === 0) return { errors: [], problem: NOBODY_LOOKING }
     const id = crypto.randomUUID()
+    const asked = broadcast(this.ctx.getWebSockets(), { type: "look", id, page, device })
+
+    if (asked === 0) return { errors: [], problem: NOBODY_LOOKING }
     let timer: ReturnType<typeof setTimeout> | undefined
 
+    // Without a picture from any page, what every page that answered said.
     const looked = new Promise<Looked>((resolve) => {
       const unanswered: Looked[] = []
 
-      // Without a picture from any page, every page's reason.
       this.#looks.set(id, (answer) => {
+        if ("image" in answer) return resolve(answer)
         unanswered.push(answer)
 
-        if (answer.image !== undefined) return resolve(answer)
-
-        if (unanswered.length < sockets.length) return
-        const problems = new Set(unanswered.flatMap(({ problem }) => (problem === undefined ? [] : [problem])))
-        resolve({ errors: unanswered.flatMap(({ errors }) => errors).slice(0, LOOK.errors), problem: [...problems].join(" ") })
+        if (unanswered.length === asked) resolve(combined(unanswered))
       })
 
-      timer = setTimeout(() => resolve({ errors: [], problem: NO_ANSWER }), LOOK.answerMs)
+      timer = setTimeout(() => resolve(unanswered.length === 0 ? { errors: [], problem: NO_ANSWER } : combined(unanswered)), LOOK.answerMs)
     })
-
-    broadcast(sockets, { type: "look", id, page, device })
 
     try {
       return await looked
@@ -464,14 +459,25 @@ export class ProjectDO extends DurableObject<Env> {
   }
 }
 
-function broadcast(sockets: WebSocket[], message: ServerMessage): void {
+/** Sends `message` to every socket that's still open; how many that was. */
+function broadcast(sockets: WebSocket[], message: ServerMessage): number {
   const text = JSON.stringify(message)
+  let sent = 0
 
   for (const socket of sockets) {
     try {
       socket.send(text)
+      sent += 1
     } catch {
       // Closing: its close event cleans up.
     }
   }
+
+  return sent
+}
+
+function combined(answers: Looked[]): Looked {
+  const problems = new Set(answers.flatMap((answer) => ("problem" in answer ? [answer.problem] : [])))
+
+  return { errors: answers.flatMap(({ errors }) => errors).slice(0, LOOK.errors), problem: [...problems].join(" ") }
 }

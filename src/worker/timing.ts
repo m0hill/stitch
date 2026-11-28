@@ -14,7 +14,7 @@ export class Timing {
   }
 
   note(name: string, description: string): void {
-    this.#entries.push(`${name};desc="${description.replaceAll('"', "")}"`)
+    this.#entries.push(`${name};desc="${description}"`)
   }
 
   /** `response` with these steps before any it already reports. A WebSocket's answer can't carry them. */

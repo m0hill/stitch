@@ -205,7 +205,9 @@ export class Published {
       this.#builder ??= AppBuilder.open(this.#fs, this.#db, "production")
       const build = await (await this.#builder).build()
 
-      if (!build.ok) return { ok: false, error: "The app has a problem to fix first: ask the builder to fix it, then publish." }
+      if (!build.ok) {
+        return { ok: false, error: build.lasting ? "The app has a problem to fix first: ask the builder to fix it, then publish." : "The app couldn't be built just now. Try again in a moment." }
+      }
 
       if (!(await siteObject(this.#env, address).publish(this.#id, build))) return { ok: false, error: "That address is taken. Try another." }
       const live = this.#live

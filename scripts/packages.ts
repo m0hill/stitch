@@ -9,7 +9,10 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { createRequire } from "node:module"
 import { dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
-import { DECLARATION, KINDS, NODE_MODULES, packageName, TARGET, type BuildIndex, type Built, type Kind, type Side } from "../src/worker/app/packages/prebuilt.ts"
+import { DECLARATION, KINDS, NODE_MODULES, packageName, TARGET, type Built, type Kind, type Side } from "../src/worker/app/packages/prebuilt.ts"
+
+/** generated/index.json: the build's id, a hash of template.json and the code that builds it. */
+type BuildIndex = { id: string }
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 const TEMPLATE = join(ROOT, "src/worker/app/packages/template.json")

@@ -20,28 +20,24 @@ export { LibraryDO } from "./worker/library"
 
 export default {
   async fetch(request, env) {
+    // Only a request without Stitch's session can be a published app's visitor.
+    const signed = await isSignedIn(request, env)
+    // A published app answers as itself, without Stitch's timings.
+    const site = signed ? undefined : await serveSite(request, env)
+
+    if (site !== undefined) return site
     const timing = new Timing()
     const colo = request.cf?.colo
 
     if (colo !== undefined) timing.note("worker", colo)
-    const response = await respond(request, env, timing)
+    const response = await respond(request, env, signed, timing)
     timing.step("handle")
 
     return timing.apply(response)
   },
 } satisfies ExportedHandler<Env>
 
-async function respond(request: Request, env: Env, timing: Timing): Promise<Response> {
-  // Only a request without Stitch's session can be a published app's visitor (isSignedIn).
-  const signed = await isSignedIn(request, env)
-
-  if (!signed) {
-    const site = await serveSite(request, env)
-    timing.step("site")
-
-    if (site !== undefined) return site
-  }
-
+async function respond(request: Request, env: Env, signed: boolean, timing: Timing): Promise<Response> {
   const blocked = await gate(request, env, signed)
   timing.step("gate")
 
