@@ -8,7 +8,7 @@ const NO_STATE =
   `useState isn't used in these apps. Work the value out from props and other values while rendering. Hold what can't be worked out with useReducer, or in a store (${APP_LAYOUT.lib.store}) when several components share it. For a form, read its fields when it's submitted (new FormData(form)) instead of mirroring each input.`
 
 const NO_EFFECTS =
-  `Effects aren't used in these apps. Work values out while rendering, and do work in the event handler that causes it. For things outside React: serverData (${APP_LAYOUT.lib.server}) for the app's server, stored (${APP_LAYOUT.lib.stored}) for saved data, useNow (${APP_LAYOUT.lib.clock}) for a clock, and a store's start function for timers, key presses or anything else to subscribe to.`
+  `Effects aren't used in these apps. Work values out while rendering, and do work in the event handler that causes it. For things outside React: serverData (${APP_LAYOUT.lib.api}) for the app's server, stored (${APP_LAYOUT.lib.stored}) for saved data, useNow (${APP_LAYOUT.lib.clock}) for a clock, and a store's start function for timers, key presses or anything else to subscribe to.`
 
 const BANNED: ReadonlyMap<string, string> = new Map([
   ["useState", NO_STATE],

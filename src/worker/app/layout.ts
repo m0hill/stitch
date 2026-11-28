@@ -16,7 +16,9 @@ export const APP_LAYOUT = {
   lib: {
     store: "src/lib/store.ts",
     stored: "src/lib/stored.ts",
-    server: "src/lib/server.ts",
+    api: "src/lib/api.ts",
+    db: "src/lib/db.ts",
+    routes: "src/lib/routes.ts",
     clock: "src/lib/clock.ts",
   },
 } as const

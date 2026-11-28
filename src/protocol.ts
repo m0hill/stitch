@@ -241,7 +241,7 @@ export type ClientMessage = Static<typeof ClientMessageSchema>
  * Something the builder did, in the words the chat shows: which file it looked at, wrote or
  * changed, or that it worked on the app's data or read up on a skill (`target` its name).
  */
-const StepSchema = obj({ action: oneOf(["look", "write", "change", "data", "learn"]), target: str() })
+const StepSchema = obj({ action: oneOf(["look", "write", "change", "data", "try", "learn"]), target: str() })
 
 export type Step = Static<typeof StepSchema>
 

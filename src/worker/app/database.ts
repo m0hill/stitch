@@ -59,15 +59,8 @@ export class AppDatabase extends WorkerEntrypoint<Env, { projectId: string }> {
   }
 }
 
-/** AppDatabase as the app's server types it (template.ts), for the values JSON can carry. */
-export const DATABASE_TYPE = `type SqlValue = string | number | null
-
-type Env = {
-  DB: {
-    query<Row>(sql: string, ...params: SqlValue[]): Promise<Row[]>
-    run(sql: string, ...params: SqlValue[]): Promise<{ changes: number }>
-  }
-}`
+/** The database the builder's tries reach (call_server): the project's, kept apart from the person's data. */
+export const scratchDatabase = (projectId: string) => `${projectId}:try`
 
 export const appBindings = (ctx: DurableObjectState, projectId: string) => ({
   DB: ctx.exports.AppDatabase({ props: { projectId } }),
@@ -82,8 +75,13 @@ export const DATABASE_PROMPT = `Data:
 - Whatever the person keeps goes in the app's database, through ${APP_LAYOUT.server}: a to-do list, notes, posts, sign-ups, scores, an inventory. People expect it on every device they open the app on, and the browser loses it.
 - The browser (localStorage) holds only how the app looks and what's on screen: a theme, a chosen tab, a game in progress.
 - When you finish, say in plain words where the app keeps things ("your list is saved, so it's there on your phone too").
-- The database is SQLite, the server's c.env.DB: \`const rows = await c.env.DB.query<Todo>("SELECT * FROM todos WHERE done = ?", 0)\` returns an array of rows; \`const { changes } = await c.env.DB.run("INSERT INTO todos (title) VALUES (?)", title)\` changes data. Always pass values as ? parameters, never by building SQL strings.
-- Create tables with the database tool before the server uses them, and check them there too (call it without sql to see every table). Also run each table's CREATE TABLE IF NOT EXISTS in the server before using it, so the app still works on an empty database.
+- The database is SQLite, the server's c.env.DB, reached through database() from ${APP_LAYOUT.lib.db}. Write SQL as tagged templates with the values right in the text; each becomes a ? parameter, so never build SQL any other way:
+  const db = database(c.env.DB)
+  const todos = await db.all(todo)\`SELECT * FROM todos WHERE done = \${false} ORDER BY created\`
+  const one = await db.one(todo)\`SELECT * FROM todos WHERE id = \${id}\`
+  const changed = await db.run\`UPDATE todos SET done = \${true} WHERE id = \${id}\`
+  Rows are checked against the zod schema you pass. SQLite gives 0 and 1 for true and false: read those columns with z.coerce.boolean().
+- Create tables with the database tool before the server uses them, and check them there too (call it without sql to see every table). Also run each table's CREATE TABLE IF NOT EXISTS in the server (db.run) before using it, so the app still works on an empty database.
 - Data in the database is real: never drop a table or delete rows the person didn't ask to remove. Change tables with ALTER TABLE.`
 
 export const databaseTool = (db: DurableObjectStub<AppDataDO>) =>

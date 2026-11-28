@@ -1,7 +1,7 @@
 import type { ToolCall } from "@earendil-works/pi-ai"
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable"
 import { createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools"
-import { compile, obj, opt, str } from "@earendil-works/pi-schema"
+import { compile, obj, oneOf, opt, str } from "@earendil-works/pi-schema"
 import type { Step } from "../protocol"
 import { DATABASE_TOOL, databaseTool, type AppDataDO } from "./app/database"
 import { SKILL_TOOL, skillTool } from "./skills"
@@ -13,17 +13,17 @@ const editTool = createEditTool()
 
 export const LIST_FILES = "list_files"
 
+export const CALL_SERVER = "call_server"
+
 /** The tools that change the app's files. */
 export const FILE_CHANGING_TOOLS: ReadonlySet<string> = new Set([writeTool.name, editTool.name])
 
-export const builderTools = (fs: SqliteFs, database: DurableObjectStub<AppDataDO>): ToolRegistration[] => [
-  readTool,
-  writeTool,
-  editTool,
-  listFilesTool(fs),
-  databaseTool(database),
-  skillTool,
-]
+/** `serve` answers a request the way the app's server does, on the scratch database. */
+export const builderTools = (
+  fs: SqliteFs,
+  database: DurableObjectStub<AppDataDO>,
+  serve: (request: Request) => Promise<Response>,
+): ToolRegistration[] => [readTool, writeTool, editTool, listFilesTool(fs), databaseTool(database), callServerTool(serve), skillTool]
 
 type Named = { file: string; skill: string }
 
@@ -34,6 +34,7 @@ const STEPS = new Map<string, (args: Named) => Step>([
   [writeTool.name, ({ file }) => ({ action: "write", target: file })],
   [editTool.name, ({ file }) => ({ action: "change", target: file })],
   [DATABASE_TOOL, () => ({ action: "data", target: "" })],
+  [CALL_SERVER, ({ file }) => ({ action: "try", target: file })],
   [SKILL_TOOL, ({ skill }) => ({ action: "learn", target: skill })],
 ])
 
@@ -61,5 +62,33 @@ const listFilesTool = (fs: SqliteFs) =>
           : files.map((file) => `${APP_ROOT}/${file.path} (${file.size} bytes)`).join("\n")
 
       return { output: [{ type: "text", text }] }
+    },
+  })
+
+const MAX_REPLY = 4000
+
+const callServerTool = (serve: (request: Request) => Promise<Response>) =>
+  defineTool({
+    name: CALL_SERVER,
+    description:
+      "Send a request to the app's server (src/server.ts) as its page would, and see the reply: its status and body. It runs on a scratch copy of the database that starts empty, so the person's data is never touched.",
+    parameters: obj(
+      {
+        method: opt(oneOf(["GET", "POST", "PUT", "PATCH", "DELETE"])),
+        path: str({ description: 'The route with its query, like "/api/todos" or "/api/todos/3?full=1".' }),
+        body: opt(str({ description: "The JSON body to send, as text." })),
+      },
+      { open: true },
+    ),
+    execute: async ({ method = "GET", path, body }) => {
+      // A GET carries no body.
+      const sent: RequestInit =
+        body === undefined || method === "GET" ? { method } : { method, headers: { "Content-Type": "application/json" }, body }
+
+      const response = await serve(new Request(new URL(path, "https://app.invalid"), sent))
+      const text = await response.text()
+      const shown = text.length > MAX_REPLY ? `${text.slice(0, MAX_REPLY)}\n(${text.length - MAX_REPLY} more characters)` : text
+
+      return { output: [{ type: "text", text: `${response.status} ${response.statusText}\n${shown}` }] }
     },
   })

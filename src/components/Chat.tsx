@@ -17,6 +17,10 @@ const ACTIONS: Record<Step["action"], { doing: (target: string) => string; done:
   write: { doing: (target) => `Writing ${name(target) || "a file"}`, done: (labels) => `Wrote ${files(labels)}` },
   change: { doing: (target) => `Changing ${name(target) || "a file"}`, done: (labels) => `Changed ${files(labels)}` },
   data: { doing: () => "Working on the data", done: () => "Worked on the data" },
+  try: {
+    doing: (target) => `Trying ${target || "the app"}`,
+    done: (labels) => (labels.length === 1 ? `Tried ${labels[0]}` : `Tried ${labels.length} things`),
+  },
   learn: { doing: (target) => `Reading up on ${target}`, done: (labels) => `Read up on ${labels.join(", ")}` },
 }
 

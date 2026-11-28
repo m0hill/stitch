@@ -19,7 +19,7 @@ import {
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite"
 import { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
 import { imageType, parseClientMessage, parseRoute, settingsFor, type ClientMessage, type ServerMessage } from "../protocol"
-import { appBindings, appDatabase } from "./app/database"
+import { appBindings, appDatabase, scratchDatabase } from "./app/database"
 import { credentials } from "./auth"
 import { library } from "./library"
 import { ChatHistory, imagesOf, userContent } from "./chat"
@@ -92,7 +92,9 @@ export class ProjectDO extends DurableObject<Env> {
       registry.install(
         defineExtension({
           name: "builder",
-          tools: builderTools(fs, appDatabase(this.env, this.#id)),
+          tools: builderTools(fs, appDatabase(this.env, this.#id), async (request) =>
+            this.#serve(await this.#builder, request, new URL(request.url).pathname, "try"),
+          ),
           hooks: [buildCheck(await this.#builder, fs)],
           sections: [section("preamble", () => SYSTEM_PROMPT, { tag: false }), skillsSection],
         }),
@@ -248,15 +250,18 @@ export class ProjectDO extends DurableObject<Env> {
     if (agent !== undefined) await agent.root.abort(context)
     await (await this.#published).unpublish()
     await appDatabase(this.env, this.#id).destroy()
+    await appDatabase(this.env, scratchDatabase(this.#id)).destroy()
 
     for (const socket of this.ctx.getWebSockets()) socket.close(1000, "Deleted")
     await this.ctx.storage.deleteAlarm()
     await this.ctx.storage.deleteAll()
   }
 
-  // The preview and the published app share the app's database; each names its own code in the loader.
-  async #serve(builder: AppBuilder, request: Request, path: string, kind: "preview" | "site"): Promise<Response> {
-    const app = { builder, loader: this.env.LOADER, name: `${this.#id}:${kind}`, env: appBindings(this.ctx, this.#id) }
+  // The preview and the published app share the app's database; the builder's tries get a scratch
+  // one, so trying a route never touches the person's data. Each names its own code in the loader.
+  async #serve(builder: AppBuilder, request: Request, path: string, kind: "preview" | "site" | "try"): Promise<Response> {
+    const database = kind === "try" ? scratchDatabase(this.#id) : this.#id
+    const app = { builder, loader: this.env.LOADER, name: `${this.#id}:${kind}`, env: appBindings(this.ctx, database) }
 
     return await serveApp(app, request, path)
   }

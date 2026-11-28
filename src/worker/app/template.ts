@@ -1,4 +1,3 @@
-import { DATABASE_TYPE } from "./database"
 import { APP_LAYOUT } from "./layout"
 
 // The page's theme until the builder gives the app its own: plain on purpose, with the names the
@@ -170,34 +169,69 @@ export function stored<T>(key: string, schema: z.ZodType<T>, initial: T): Store<
 }
 `,
 
-  [APP_LAYOUT.lib.server]: `import type { z } from "zod"
+  [APP_LAYOUT.lib.api]: `import { hc, type ClientResponse } from "hono/client"
+import { z } from "zod"
+import type { App } from "../server"
 import { createStore, type Store } from "./store"
 
-type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
+/**
+ * The app's server, typed from its routes in src/server.ts:
+ *
+ *   const todos = await call(api.api.todos.$get())
+ *   await call(api.api.todos.$post({ json: { title } }))
+ */
+export const api = hc<App>("./")
 
-/** Calls the app's server at \`path\` ("api/todos"), sending \`body\` as JSON, and checks the reply with \`schema\`. */
-export async function callServer<T, Body>(path: string, schema: z.ZodType<T>, method: Method = "GET", body?: Body): Promise<T> {
-  const response = await fetch("./" + path, {
-    method,
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
+const errorReply = z.object({ error: z.string() })
 
-  if (!response.ok) throw new Error(path + " failed: " + response.status + " " + (await response.text()))
+type Reply = ClientResponse<unknown, number, string>
 
-  return schema.parse(await response.json())
+/** What a reply carries when the server succeeded. */
+type Success<R> = R extends ClientResponse<infer T, infer Status, string> ? (Status extends 200 | 201 | 202 ? T : never) : never
+
+/**
+ * The reply's data, once the server has succeeded. Otherwise it throws the server's error; one
+ * from a fault in the server (a 500) is also reported to the builder, so it can be fixed.
+ */
+export async function call<R extends Reply>(request: Promise<R>): Promise<Success<R>> {
+  const response = await request
+
+  if (!response.ok) {
+    const error = new Error(\`\${response.url}: \${response.status} \${errorIn(await response.text())}\`)
+
+    if (response.status >= 500) reportError(error)
+    throw error
+  }
+
+  const data = await response.json()
+
+  // SAFETY: the status is 2xx, and the server's route declares the body it sends with it.
+  return data as Success<R>
+}
+
+// The server's { error } when it sent one, or whatever it sent.
+function errorIn(text: string): string {
+  try {
+    const reply = errorReply.safeParse(JSON.parse(text))
+
+    return reply.success ? reply.data.error : text
+  } catch {
+    return text
+  }
 }
 
 export type ServerData<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "failed"; error: string }
 
 /**
- * What the server returns for \`path\`, as a store: loaded while a component reads it. Call
- * refresh after changing it on the server.
+ * What \`load\` gets from the server, as a store: loaded while a component reads it. Call refresh
+ * after changing it on the server:
+ *
+ *   export const todos = serverData(() => call(api.api.todos.$get()))
  */
-export function serverData<T>(path: string, schema: z.ZodType<T>): Store<ServerData<T>> & { refresh: () => Promise<void> } {
+export function serverData<T>(load: () => Promise<T>): Store<ServerData<T>> & { refresh: () => Promise<void> } {
   const refresh = async () => {
     try {
-      store.set({ status: "ready", data: await callServer(path, schema) })
+      store.set({ status: "ready", data: await load() })
     } catch (error) {
       store.set({ status: "failed", error: error instanceof Error ? error.message : String(error) })
     }
@@ -210,6 +244,107 @@ export function serverData<T>(path: string, schema: z.ZodType<T>): Store<ServerD
   })
 
   return { ...store, refresh }
+}
+`,
+
+  [APP_LAYOUT.lib.db]: `import type { z } from "zod"
+
+/** What SQLite keeps in a column. */
+type SqlValue = string | number | null
+
+/** The app's SQLite: the server's c.env.DB. */
+export type Database = {
+  query: (sql: string, ...params: SqlValue[]) => Promise<Record<string, SqlValue>[]>
+  run: (sql: string, ...params: SqlValue[]) => Promise<{ changes: number }>
+}
+
+/** A value written into SQL: true and false are kept as 1 and 0. */
+type Value = SqlValue | boolean
+
+/** SQL with a ? for each value, and the values in order. */
+type Statement = { sql: string; params: SqlValue[] }
+
+// Each value becomes a ? parameter, so it's never read as SQL and the count always matches.
+function statement(strings: TemplateStringsArray, values: Value[]): Statement {
+  const sql = strings.reduce((text, part, index) => \`\${text}\${part}\${index < values.length ? "?" : ""}\`, "")
+  const params = values.map((value) => (value === true ? 1 : value === false ? 0 : value))
+
+  return { sql, params }
+}
+
+// The SQL goes with the error, so a failed query says which one.
+async function attempt<T>(sql: string, work: Promise<T>): Promise<T> {
+  try {
+    return await work
+  } catch (error) {
+    throw new Error(\`\${error instanceof Error ? error.message : String(error)}\\nin SQL: \${sql.trim()}\`, { cause: error })
+  }
+}
+
+/**
+ * The app's database, queried with SQL written as tagged templates. Values go straight into the
+ * text; each becomes a ? parameter:
+ *
+ *   const db = database(c.env.DB)
+ *   const todos = await db.all(todo)\`SELECT * FROM todos WHERE done = \${false} ORDER BY created\`
+ *   const added = await db.run\`INSERT INTO todos (id, title, done, created) VALUES (\${id}, \${title}, \${false}, \${Date.now()})\`
+ *
+ * Every row read is checked against the given zod schema. SQLite gives 0 and 1 for true and
+ * false: read those columns with z.coerce.boolean().
+ */
+export function database(db: Database) {
+  const all =
+    <T>(schema: z.ZodType<T>) =>
+    async (strings: TemplateStringsArray, ...values: Value[]): Promise<T[]> => {
+      const { sql, params } = statement(strings, values)
+      const rows = await attempt(sql, db.query(sql, ...params))
+
+      return rows.map((row) => {
+        const parsed = schema.safeParse(row)
+
+        if (!parsed.success) throw new Error(\`A row doesn't match its schema: \${parsed.error.message}\\nin SQL: \${sql.trim()}\`)
+
+        return parsed.data
+      })
+    }
+
+  return {
+    /** Every row the query returns. */
+    all,
+
+    /** The query's first row, or undefined when there's none. */
+    one:
+      <T>(schema: z.ZodType<T>) =>
+      async (strings: TemplateStringsArray, ...values: Value[]): Promise<T | undefined> =>
+        (await all(schema)(strings, ...values))[0],
+
+    /** Runs a change (INSERT, UPDATE, DELETE, CREATE TABLE); resolves to how many rows it changed. */
+    run: async (strings: TemplateStringsArray, ...values: Value[]): Promise<number> => {
+      const { sql, params } = statement(strings, values)
+
+      return (await attempt(sql, db.run(sql, ...params))).changes
+    },
+  }
+}
+`,
+
+  [APP_LAYOUT.lib.routes]: `import type { Context } from "hono"
+import { validator } from "hono/validator"
+import { z } from "zod"
+
+/** A route's JSON body, checked with \`schema\`: a body that doesn't match gets a 400 with what's wrong. */
+export const body = <T>(schema: z.ZodType<T>) =>
+  validator("json", (value, c) => {
+    const parsed = schema.safeParse(value)
+
+    return parsed.success ? parsed.data : c.json({ error: z.prettifyError(parsed.error) }, 400)
+  })
+
+/** The server's answer to anything that throws: a 500 whose error says what went wrong. */
+export function failed(error: Error, c: Context) {
+  console.error(error)
+
+  return c.json({ error: error.message }, 500)
 }
 `,
 
@@ -239,12 +374,17 @@ export const useNow = (everyMs = 1000): number => useStore(clock(everyMs))
 `,
 
   [APP_LAYOUT.server]: `import { Hono } from "hono"
+import type { Database } from "./lib/db"
+import { failed } from "./lib/routes"
 
-${DATABASE_TYPE}
+type Env = { DB: Database }
 
+// Every route is chained onto the app, so the page's api (src/lib/api.ts) knows each one's input and reply.
 const app = new Hono<{ Bindings: Env }>()
+  .onError(failed)
+  .get("/api/health", (c) => c.json({ ok: true }))
 
-app.get("/api/health", (c) => c.json({ ok: true }))
+export type App = typeof app
 
 export default app
 `,
