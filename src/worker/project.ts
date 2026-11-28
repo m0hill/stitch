@@ -18,7 +18,7 @@ import {
 } from "@earendil-works/pi-durable"
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite"
 import { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
-import { imageType, parseClientMessage, parseRoute, settingsFor, type ClientMessage, type ServerMessage, type AppFileText } from "../protocol"
+import { imageType, parseClientMessage, parseRoute, settingsFor, type ClientMessage, type ServerMessage, type AppFileText, type LookDevice, type LookRequest, type Looked } from "../protocol"
 import { appBindings, appDatabase, scratchDatabase } from "./app/database"
 import { credentials } from "./auth"
 import { library } from "./library"
@@ -44,6 +44,10 @@ const projectIds = compile(str())
 
 const HEARTBEAT_MS = 60_000
 
+const LOOK_TIMEOUT_MS = 30_000
+const NOBODY_LOOKING = "No one has this app open in Stitch right now, so there's no browser to look with. Carry on without looking."
+const NO_ANSWER = "The browser didn't answer in time (a Stitch tab in the background can't draw). Carry on without looking."
+
 type Agent = { harness: Harness; root: Conversation; models: Models }
 
 export class ProjectDO extends DurableObject<Env> {
@@ -58,6 +62,8 @@ export class ProjectDO extends DurableObject<Env> {
   #agent: Promise<Agent> | undefined
   #watching: Promise<ConversationWatch> | undefined
   #last: ServerMessage | undefined
+  // Looks the builder waits on, by request id.
+  readonly #looks = new Map<string, (looked: Looked) => void>()
   // Messages are handled in the order they came: a new project's settings go before its first prompt.
   #messages: Promise<unknown> = Promise.resolve()
 
@@ -93,8 +99,11 @@ export class ProjectDO extends DurableObject<Env> {
       registry.install(
         defineExtension({
           name: "builder",
-          tools: builderTools(fs, appDatabase(this.env, this.#id), async (request) =>
-            this.#serve(await this.#builder, request, new URL(request.url).pathname, "try"),
+          tools: builderTools(
+            fs,
+            appDatabase(this.env, this.#id),
+            async (request) => this.#serve(await this.#builder, request, new URL(request.url).pathname, "try"),
+            (page, device) => this.#look(page, device),
           ),
           hooks: [buildCheck(await this.#builder, fs)],
           sections: [section("preamble", () => SYSTEM_PROMPT, { tag: false }), skillsSection],
@@ -288,6 +297,9 @@ export class ProjectDO extends DurableObject<Env> {
     const project: unknown = socket.deserializeAttachment()
 
     if (message === undefined || !projectIds.check(project)) return
+
+    // Answers a look the builder is waiting on mid-run, so it can't queue behind that run's messages.
+    if (message.type === "looked") return this.#looks.get(message.id)?.(message.looked)
     const handled = this.#messages.then(() => this.#handle(message, project))
     this.#messages = handled.catch(() => undefined)
     await handled
@@ -408,6 +420,36 @@ export class ProjectDO extends DurableObject<Env> {
       version: await (await this.#fs).version(),
       sites: sites(this.env),
       published: await (await this.#published).state(),
+    }
+  }
+
+  // Has the person's open builder pages look at the app (lib/look.ts): a browser is what draws it.
+  // The first answer counts; with none open, or none answering, the builder carries on without.
+  async #look(page: string, device: LookDevice): Promise<Looked> {
+    const sockets = this.ctx.getWebSockets()
+
+    if (sockets.length === 0) return { errors: [], problem: NOBODY_LOOKING }
+    const id = crypto.randomUUID()
+
+    const looked = new Promise<Looked>((resolve) => {
+      this.#looks.set(id, resolve)
+      setTimeout(() => resolve({ errors: [], problem: NO_ANSWER }), LOOK_TIMEOUT_MS)
+    })
+
+    const request = JSON.stringify({ type: "look", id, page, device } satisfies LookRequest)
+
+    for (const socket of sockets) {
+      try {
+        socket.send(request)
+      } catch {
+        // Closing: another may answer.
+      }
+    }
+
+    try {
+      return await looked
+    } finally {
+      this.#looks.delete(id)
     }
   }
 

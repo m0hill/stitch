@@ -2,7 +2,7 @@ import type { ToolCall } from "@earendil-works/pi-ai"
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable"
 import { createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools"
 import { compile, obj, oneOf, opt, str } from "@earendil-works/pi-schema"
-import type { Step } from "../protocol"
+import { LOOK_DEVICES, type LookDevice, type Looked, type Step } from "../protocol"
 import { DATABASE_TOOL, databaseTool, type AppDataDO } from "./app/database"
 import { SKILL_TOOL, skillTool } from "./skills"
 import { APP_ROOT, type SqliteFs } from "./vfs"
@@ -15,17 +15,23 @@ export const LIST_FILES = "list_files"
 
 export const CALL_SERVER = "call_server"
 
+export const LOOK_AT_APP = "look_at_app"
+
 /** The tools that change the app's files. */
 export const FILE_CHANGING_TOOLS: ReadonlySet<string> = new Set([writeTool.name, editTool.name])
 
-/** `serve` answers a request the way the app's server does, on the scratch database. */
+/**
+ * `serve` answers a request the way the app's server does, on the scratch database; `look` shows a
+ * page of the app as a browser draws it.
+ */
 export const builderTools = (
   fs: SqliteFs,
   database: DurableObjectStub<AppDataDO>,
   serve: (request: Request) => Promise<Response>,
-): ToolRegistration[] => [readTool, writeTool, editTool, listFilesTool(fs), databaseTool(database), callServerTool(serve), skillTool]
+  look: (page: string, device: LookDevice) => Promise<Looked>,
+): ToolRegistration[] => [readTool, writeTool, editTool, listFilesTool(fs), databaseTool(database), callServerTool(serve), lookTool(look), skillTool]
 
-type Named = { file: string; skill: string }
+type Named = { file: string; skill: string; device: string }
 
 // How the chat shows each tool's calls.
 const STEPS = new Map<string, (args: Named) => Step>([
@@ -35,17 +41,18 @@ const STEPS = new Map<string, (args: Named) => Step>([
   [editTool.name, ({ file }) => ({ action: "change", target: file })],
   [DATABASE_TOOL, () => ({ action: "data", target: "" })],
   [CALL_SERVER, ({ file }) => ({ action: "try", target: file })],
+  [LOOK_AT_APP, ({ device }) => ({ action: "see", target: device })],
   [SKILL_TOOL, ({ skill }) => ({ action: "learn", target: skill })],
 ])
 
 // Partial while the arguments stream in.
-const named = compile(obj({ path: opt(str()), name: opt(str()) }, { open: true }))
+const named = compile(obj({ path: opt(str()), name: opt(str()), device: opt(str()) }, { open: true }))
 
 /** A tool call as the chat shows it. */
 export function stepOf(name: string, args: ToolCall["arguments"]): Step | undefined {
-  const { path = "", name: skill = "" } = named.check(args) ? args : {}
+  const { path = "", name: skill = "", device = "" } = named.check(args) ? args : {}
 
-  return STEPS.get(name)?.({ file: path.replace(new RegExp(`^${APP_ROOT}/`), ""), skill })
+  return STEPS.get(name)?.({ file: path.replace(new RegExp(`^${APP_ROOT}/`), ""), skill, device })
 }
 
 const listFilesTool = (fs: SqliteFs) =>
@@ -90,5 +97,36 @@ const callServerTool = (serve: (request: Request) => Promise<Response>) =>
       const shown = text.length > MAX_REPLY ? `${text.slice(0, MAX_REPLY)}\n(${text.length - MAX_REPLY} more characters)` : text
 
       return { output: [{ type: "text", text: `${response.status} ${response.statusText}\n${shown}` }] }
+    },
+  })
+
+const lookTool = (look: (page: string, device: LookDevice) => Promise<Looked>) =>
+  defineTool({
+    name: LOOK_AT_APP,
+    description:
+      "See a page of the app the way the person sees it: a screenshot from a real browser (the whole page, up to three screens tall), with any errors the page reported while it loaded. It shows the person's real data.",
+    parameters: obj(
+      {
+        device: oneOf(["desktop", "phone"], { description: `desktop is ${LOOK_DEVICES.desktop.width}px wide, phone ${LOOK_DEVICES.phone.width}px.` }),
+        page: opt(str({ description: 'The page\'s path with its query, "/" by default.' })),
+      },
+      { open: true },
+    ),
+    execute: async ({ device, page = "/" }) => {
+      const { image, errors, problem } = await look(page, device)
+      const { width, height } = LOOK_DEVICES[device]
+
+      const lines = [
+        `${page} on ${device} (${width}×${height}).`,
+        ...(problem === undefined ? [] : [problem]),
+        errors.length === 0 ? "The page reported no errors." : `The page reported:\n${errors.map((error) => `- ${error}`).join("\n")}`,
+      ]
+
+      return {
+        output: [
+          { type: "text", text: lines.join("\n") },
+          ...(image === undefined ? [] : [{ type: "image" as const, data: image, mimeType: "image/jpeg" }]),
+        ],
+      }
     },
   })

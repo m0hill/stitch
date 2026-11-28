@@ -1,7 +1,7 @@
 import { APP_ROOT } from "../vfs"
 import { DATABASE_PROMPT } from "./database"
 import { APP_LAYOUT } from "./layout"
-import { CALL_SERVER } from "../tools"
+import { CALL_SERVER, LOOK_AT_APP } from "../tools"
 
 const at = (path: string) => `${APP_ROOT}/${path}`
 
@@ -16,6 +16,7 @@ export const APP_PROMPT = `The app is React and TypeScript, styled with Tailwind
 - The page calls the server only through api and call (${at(APP_LAYOUT.lib.api)}), typed from the routes: \`await call(api.api.todos.$get())\`, \`await call(api.api.todos.$post({ json: { title } }))\`, \`await call(api.api.todos[":id"].$delete({ param: { id } }))\`. call gives the reply's data or throws the server's error.
 - A route that can't do what's asked answers c.json({ error: "No such list." }, 404) (or 400); anything that throws becomes a 500 with its message, which the builder's preview reports for fixing.
 - After you add or change a route, try it with ${CALL_SERVER} the way the page will, and once with a request it should refuse. Fix what fails before moving on.
+- After you change how the app looks, see it with ${LOOK_AT_APP}, on desktop and on phone, and fix what you see before you finish: anything cut off, overlapping, too small to read, misaligned or blank, and any errors it reports. Look again after the fix.
 - Every write and edit rebuilds the app and checks its code (TypeScript types and lint rules), and tells you what's wrong. Before you finish, the app must build with no problems left: fix the code, never silence a check.
 - There is one page: don't use a router. Show different views with state.
 

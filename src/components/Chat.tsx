@@ -21,6 +21,10 @@ const ACTIONS: Record<Step["action"], { doing: (target: string) => string; done:
     doing: (target) => `Trying ${target || "the app"}`,
     done: (labels) => (labels.length === 1 ? `Tried ${labels[0]}` : `Tried ${labels.length} things`),
   },
+  see: {
+    doing: (target) => `Looking at the app${target === "" ? "" : ` on ${target}`}`,
+    done: (labels) => (labels.length === 0 ? "Looked at the app" : `Looked at the app on ${labels.join(" and ")}`),
+  },
   learn: { doing: (target) => `Reading up on ${target}`, done: (labels) => `Read up on ${labels.join(", ")}` },
 }
 

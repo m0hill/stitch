@@ -229,20 +229,49 @@ export function settingsFor(options: readonly ModelOption[], wanted?: Partial<Se
   return { model: option.id, thinking: nearest(option.levels, wanted?.thinking ?? option.thinking) }
 }
 
+/** The sizes the builder looks at the app in (look_at_app), as CSS pixels. */
+export const LOOK_DEVICES = {
+  desktop: { width: 1280, height: 800 },
+  phone: { width: 390, height: 844 },
+} as const
+
+const LookDeviceSchema = oneOf(["desktop", "phone"])
+
+export type LookDevice = Static<typeof LookDeviceSchema>
+
+/**
+ * What the builder saw of the app: a JPEG (base64), the errors the page reported while it loaded,
+ * and why there's no picture when there isn't one.
+ */
+const LookedSchema = obj({
+  image: opt(str({ maxLength: 8_000_000 })),
+  errors: arr(str(), { maxItems: 20 }),
+  problem: opt(str()),
+})
+
+export type Looked = Static<typeof LookedSchema>
+
+/** The project asking an open builder page to look at the app (lib/look.ts); it answers "looked". */
+const LookRequestSchema = obj({ type: lit("look"), id: str(), page: str(), device: LookDeviceSchema })
+
+export type LookRequest = Static<typeof LookRequestSchema>
+
 const ClientMessageSchema = union([
   obj({ type: lit("prompt"), text: str(), images: arr(AttachmentSchema, { maxItems: IMAGE_LIMITS.count }) }),
   obj({ type: lit("stop") }),
   obj({ type: lit("continue") }),
   obj({ type: lit("settings"), settings: SettingsSchema }),
+  obj({ type: lit("looked"), id: str(), looked: LookedSchema }),
 ])
 
 export type ClientMessage = Static<typeof ClientMessageSchema>
 
 /**
  * Something the builder did, in the words the chat shows: which file it looked at, wrote or
- * changed, or that it worked on the app's data or read up on a skill (`target` its name).
+ * changed, or that it worked on the app's data, looked at the app (`target` the device) or read up
+ * on a skill (`target` its name).
  */
-const StepSchema = obj({ action: oneOf(["look", "write", "change", "data", "try", "learn"]), target: str() })
+const StepSchema = obj({ action: oneOf(["look", "write", "change", "data", "try", "see", "learn"]), target: str() })
 
 export type Step = Static<typeof StepSchema>
 
@@ -291,6 +320,10 @@ const serverMessages = compile(ServerMessageSchema)
 export const parseClientMessage = (text: string): ClientMessage | undefined => parseJson(text, clientMessages)
 
 export const parseServerMessage = (text: string): ServerMessage | undefined => parseJson(text, serverMessages)
+
+const lookRequests = compile(LookRequestSchema)
+
+export const parseLookRequest = (text: string): LookRequest | undefined => parseJson(text, lookRequests)
 
 function parseJson<T>(text: string, validator: Validator<T>): T | undefined {
   try {
