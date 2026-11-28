@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers"
 import type { Credential, CredentialInfo, CredentialStore } from "@earendil-works/pi-ai"
 import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth"
-import { compile, lit, num, obj, str } from "@earendil-works/pi-schema"
+import { compile, num, obj, str } from "@earendil-works/pi-schema"
 import type { ChatGptState } from "../protocol"
 
 // pi-ai finds its OAuth code (token refresh) through import.meta.url, which a bundled Worker lacks;
@@ -66,10 +66,7 @@ async function startSignIn(device: string): Promise<Pending> {
 }
 
 // OpenAI's reply carries more than Stitch reads (the token type, ...): open.
-const tokens = compile(obj({ access_token: str(), refresh_token: str(), id_token: str(), scope: str(), expires_in: num() }, { open: true }))
-
-/** A login from this sign-in: pi-ai refreshes it with the client OpenAI issued for it. */
-const chatgptLogins = compile(obj({ type: lit("oauth"), clientId: str() }, { open: true }))
+const tokens = compile(obj({ access_token: str(), refresh_token: str(), scope: str(), expires_in: num() }, { open: true }))
 
 /** A pasted address that can't finish the sign-in; another paste still can. */
 class BadPaste extends Error {}
@@ -198,7 +195,7 @@ export class AuthDO extends DurableObject<Env> {
   }
 
   async state(): Promise<ChatGptState> {
-    if (chatgptLogins.check(await this.read(PROVIDER))) return { connected: true }
+    if ((await this.read(PROVIDER)) !== undefined) return { connected: true }
     const pending = await this.#pending()
 
     return { connected: false, signIn: pending === undefined ? undefined : { url: pending.url } }
