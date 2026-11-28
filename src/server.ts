@@ -1,5 +1,6 @@
 import handler from "@tanstack/react-start/server-entry"
 import { chatgptRoute } from "./worker/auth"
+import { library } from "./worker/library"
 import { gate } from "./worker/login"
 import { modelsRoute } from "./worker/models"
 import { publishRoute, serveSite } from "./worker/publish"
@@ -12,6 +13,8 @@ export { AuthDO } from "./worker/auth"
 export { ProjectDO } from "./worker/project"
 
 export { SiteDO } from "./worker/publish"
+
+export { LibraryDO } from "./worker/library"
 
 export default {
   async fetch(request, env) {
@@ -27,6 +30,8 @@ export default {
 
     if (url.pathname === paths.models) return modelsRoute(env)
 
+    if (url.pathname === paths.projects) return Response.json(await library(env).list())
+
     const route = parseRoute(url)
 
     if (route === undefined) return await handler.fetch(request)
@@ -35,6 +40,12 @@ export default {
     const project = env.PROJECT.get(env.PROJECT.idFromName(route.id))
 
     switch (route.kind) {
+      case "project":
+        if (request.method !== "DELETE") return new Response("Use DELETE", { status: 405 })
+        await project.destroy()
+        await library(env).remove(route.id)
+
+        return new Response(null, { status: 204 })
       case "preview":
         return route.path === undefined
           ? Response.redirect(`${url.origin}${paths.preview(route.id)}${url.search}`, 302)

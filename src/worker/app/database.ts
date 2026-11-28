@@ -10,6 +10,11 @@ type QueryResult = { rows: Record<string, SqlValue>[]; changes: number }
 // A generated app's data: its own SQLite, in its own Durable Object, so the app can never reach
 // the project's files or conversation. One per project, named by the project's object id.
 export class AppDataDO extends DurableObject<Env> {
+  /** Deletes every table: the app it belongs to is being deleted. */
+  async destroy(): Promise<void> {
+    await this.ctx.storage.deleteAll()
+  }
+
   query(sql: string, params: SqlValue[]): QueryResult {
     const totalChanges = () =>
       this.ctx.storage.sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n

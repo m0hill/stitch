@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { ArrowLeft, Code2, ExternalLink, Eye, Monitor, RotateCw, Smartphone } from "lucide-react"
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { useChatGpt } from "../components/ChatGpt"
 import { Chat } from "../components/Chat"
 import { CodeView } from "../components/CodeView"
@@ -10,7 +10,6 @@ import { ThemeToggle } from "../components/Theme"
 import { iconButtonClass } from "../components/ui"
 import { useProject } from "../lib/project"
 import { paths } from "../protocol"
-import { loadRecents, touchRecent } from "../lib/recents"
 import { voiceStyle } from "../lib/voice"
 
 export const Route = createFileRoute("/project/$id")({
@@ -73,13 +72,11 @@ function Builder() {
   const [reloadKey, setReloadKey] = useState(0)
   const [mobileView, setMobileView] = useState<"chat" | "app">("chat")
 
-  const remembered = useMemo(() => loadRecents().find((recent) => recent.id === id)?.title, [id])
-  const title = state.title || (remembered ?? "")
+  const title = state.title
 
   useEffect(() => {
-    if (title !== "") touchRecent(id, title)
     document.title = title === "" ? "Stitch" : `${title} · Stitch`
-  }, [id, title])
+  }, [title])
 
   return (
     <div className="flex h-dvh flex-col md:flex-row" style={voiceStyle(id)}>

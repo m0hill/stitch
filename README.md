@@ -12,7 +12,7 @@ One Worker serves everything. `src/server.ts` is its entry and only dispatches. 
 |---|---|
 | `src/protocol.ts` | What the browser and the Worker share: the URLs and project id format, every message over a project's WebSocket, the ChatGPT login's state, published app addresses, image types and limits, and the error message an app's page posts to the builder. |
 | `src/routes/` | The UI, in [TanStack Start](https://tanstack.com/start) with Tailwind: the home page (`index.tsx`) and the builder (`project.$id.tsx`, chat beside a preview and a code view). |
-| `src/components/`, `src/lib/` | Its parts, and `useProject()`, which keeps a project's chat and files in sync. Your apps are listed from `localStorage`. |
+| `src/components/`, `src/lib/` | Its parts, and `useProject()`, which keeps a project's chat and files in sync. The list of apps comes from the server (`src/worker/library.ts`), the same on every device. |
 | `src/worker/project.ts` | `ProjectDO`, one per app. Runs a [pi-durable](https://github.com/earendil-works/pi/tree/main/packages/durable) Harness on the object's SQLite, so a run survives eviction and resumes on the alarm, and streams the chat to browsers. |
 | `src/worker/chat.ts` | Turns pi-durable's conversation view into the chat the UI shows: what each side said, and whether the builder is working. Also how a person's message (text, then attached images) is stored. |
 | `src/worker/models.ts` | The models on offer and each project's model and thinking level, kept in its conversation's settings. Names and thinking levels come from pi-ai; `MODELS` picks which models show (see [Models](#models)). |

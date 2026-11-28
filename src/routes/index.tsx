@@ -9,7 +9,7 @@ import { ThemeToggle } from "../components/Theme"
 import { iconButtonClass } from "../components/ui"
 import { startProject } from "../lib/project"
 import { paths, type Settings } from "../protocol"
-import { removeRecent, timeAgo, useRecents } from "../lib/recents"
+import { timeAgo, useApps } from "../lib/apps"
 import { inkStyle, voiceStyle } from "../lib/voice"
 
 export const Route = createFileRoute("/")({ component: Home })
@@ -60,7 +60,7 @@ const number = (index: number) => String(index + 1).padStart(2, "0")
 
 function Home() {
   const navigate = useNavigate()
-  const recents = useRecents()
+  const { apps, remove } = useApps()
   const [draft, setDraft] = useState(EMPTY_DRAFT)
   const [settings, setSettings] = useState<Settings>()
   const hello = useGreeting().split(" ")
@@ -137,13 +137,13 @@ function Home() {
           </div>
         </section>
 
-        {recents.length > 0 && (
+        {apps.length > 0 && (
           <section aria-label="Your apps" className="mt-24 sm:mt-32">
             <h2 className="label mb-6 flex items-center gap-3 text-subtle after:h-px after:flex-1 after:bg-border">
               Your apps
             </h2>
             <ul className="grid grid-cols-1 gap-x-8 gap-y-12 min-[30rem]:grid-cols-2 lg:grid-cols-3 sm:[&>*:nth-child(even)]:mt-16">
-              {recents.map((recent, index) => (
+              {apps.map((recent, index) => (
                 <li key={recent.id} className="group relative" style={voiceStyle(recent.id)}>
                   <Link to="/project/$id" params={{ id: recent.id }} className="flex flex-col gap-2">
                     <span className="label grid size-9 place-items-center rounded-full bg-ink text-on-ink">
@@ -161,15 +161,17 @@ function Home() {
                     </span>
                     <span className="flex flex-col gap-1 pt-1">
                       <span className="voice morph truncate text-2xl leading-tight tracking-tight can-hover:group-hover:rond-100 can-hover:group-hover:text-ink-text">
-                        {recent.title}
+                        {recent.title || "Untitled app"}
                       </span>
                       <span className="label text-subtle">{timeAgo(recent.updatedAt)}</span>
                     </span>
                   </Link>
                   <button
                     type="button"
-                    aria-label={`Remove ${recent.title} from this list`}
-                    onClick={() => removeRecent(recent.id)}
+                    aria-label={`Delete ${recent.title || "Untitled app"}`}
+                    onClick={() => {
+                      if (confirm(`Delete “${recent.title || "Untitled app"}”? Its chat, code, data and published copy go for good.`)) void remove(recent.id)
+                    }}
                     className={`${iconButtonClass("plain", "sm")} absolute top-0 right-0 text-subtle can-hover:opacity-0 can-hover:group-hover:opacity-100 focus-visible:opacity-100`}
                   >
                     <X className="size-4" />

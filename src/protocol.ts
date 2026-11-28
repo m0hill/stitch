@@ -12,6 +12,10 @@ export function newProjectId(): string {
 }
 
 export const paths = {
+  /** Every app (AppEntry[]), newest first. */
+  projects: "/api/projects",
+  /** DELETE deletes the app: its chat, files, data and published copy. */
+  project: (id: string) => `/api/projects/${id}`,
   socket: (id: string) => `/api/projects/${id}/ws`,
   files: (id: string) => `/api/projects/${id}/files`,
   /** `version` (the files' version) keeps a browser from showing a cached older copy. */
@@ -66,7 +70,7 @@ export function siteAddress(url: URL, sites: string): string | undefined {
 }
 
 export type Route =
-  | { kind: "socket" | "files" | "publish" | "unknown"; id: string }
+  | { kind: "project" | "socket" | "files" | "publish" | "unknown"; id: string }
   | { kind: "file"; id: string; path: string }
   | { kind: "image"; id: string; entry: number; index: number }
   /** `path` is undefined for "/p/<id>", which lacks the slash apps' relative links need. */
@@ -94,6 +98,8 @@ export function parseRoute(url: URL): Route | undefined {
 
   const route = after.join("/")
 
+  if (route === "") return { kind: "project", id }
+
   if (route === "ws") return { kind: "socket", id }
 
   if (route === "files") return { kind: "files", id }
@@ -113,6 +119,13 @@ export function parseRoute(url: URL): Route | undefined {
 
   return { kind: "unknown", id }
 }
+
+const AppEntrySchema = obj({ id: str(), title: str(), updatedAt: num() })
+
+/** An app in the list on the home page: `title` is empty until it has one. */
+export type AppEntry = Static<typeof AppEntrySchema>
+
+export const appEntries = compile(arr(AppEntrySchema))
 
 const ChatGptStateSchema = obj({
   connected: bool(),

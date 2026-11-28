@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers"
+import { compile, str } from "@earendil-works/pi-schema"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
 import { createModels, type Models } from "@earendil-works/pi-ai/models"
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai"
@@ -17,9 +18,10 @@ import {
 } from "@earendil-works/pi-durable"
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite"
 import { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
-import { imageType, parseClientMessage, settingsFor, type ClientMessage, type ServerMessage } from "../protocol"
+import { imageType, parseClientMessage, parseRoute, settingsFor, type ClientMessage, type ServerMessage } from "../protocol"
 import { appBindings, appDatabase } from "./app/database"
 import { credentials } from "./auth"
+import { library } from "./library"
 import { ChatHistory, imagesOf, userContent } from "./chat"
 import { serveApp } from "./app/preview"
 import { Published, sites, type PublishResult } from "./publish"
@@ -35,6 +37,10 @@ import { builderTools } from "./tools"
 import { APP_ROOT, SqliteFs } from "./vfs"
 
 const context = BACKGROUND_CONTEXT
+
+/** What fetch() keeps with each socket. */
+const projectIds = compile(str())
+
 const HEARTBEAT_MS = 60_000
 
 type Agent = { harness: Harness; root: Conversation; models: Models }
@@ -165,9 +171,15 @@ export class ProjectDO extends DurableObject<Env> {
       return new Response("Expected a WebSocket", { status: 426 })
     }
 
+    const route = parseRoute(new URL(request.url))
+
+    if (route?.kind !== "socket") return new Response("Not a project's socket", { status: 400 })
     const { 0: client, 1: server } = new WebSocketPair()
     // Accepted first, so a socket closing meanwhile doesn't leave the watch without browsers.
     this.ctx.acceptWebSocket(server)
+    // The project's id (this object's name, which it can't read itself), kept with the socket so it
+    // outlasts the object sleeping: the library lists the app by it.
+    server.serializeAttachment(route.id)
 
     try {
       await this.#watchChat()
@@ -236,6 +248,19 @@ export class ProjectDO extends DurableObject<Env> {
     await this.#sendPublished()
   }
 
+  /** Deletes the app: stops its run, frees its address, and wipes its data and everything here. */
+  async destroy(): Promise<void> {
+    const agent = await this.#agent
+
+    if (agent !== undefined) await agent.root.abort(context)
+    await (await this.#published).unpublish()
+    await appDatabase(this.env, this.#id).destroy()
+
+    for (const socket of this.ctx.getWebSockets()) socket.close(1000, "Deleted")
+    await this.ctx.storage.deleteAlarm()
+    await this.ctx.storage.deleteAll()
+  }
+
   // The preview and the published app share the app's database; each names its own code in the loader.
   async #serve(builder: AppBuilder, request: Request, path: string, kind: "preview" | "site"): Promise<Response> {
     const app = { builder, loader: this.env.LOADER, name: `${this.#id}:${kind}`, env: appBindings(this.ctx, this.#id) }
@@ -255,22 +280,28 @@ export class ProjectDO extends DurableObject<Env> {
     this.#send(this.ctx.getWebSockets())
   }
 
-  override async webSocketMessage(_socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
+  override async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
     const message = data instanceof ArrayBuffer ? undefined : parseClientMessage(data)
+    const project: unknown = socket.deserializeAttachment()
 
-    if (message === undefined) return
-    const handled = this.#messages.then(() => this.#handle(message))
+    if (message === undefined || !projectIds.check(project)) return
+    const handled = this.#messages.then(() => this.#handle(message, project))
     this.#messages = handled.catch(() => undefined)
     await handled
   }
 
-  async #handle(message: ClientMessage): Promise<void> {
+  async #handle(message: ClientMessage, project: string): Promise<void> {
     await this.#work(async ({ root, models }) => {
       if (message.type === "stop") await root.abort(context)
 
       if (message.type === "prompt") {
         const title = await this.#title
-        await title.nameFrom(message.text, models, modelRef(settingsFor(catalogue(this.env)).model), () => this.#update({ title: title.value }))
+        const list = library(this.env)
+        await title.nameFrom(message.text, models, modelRef(settingsFor(catalogue(this.env)).model), () => {
+          this.#update({ title: title.value })
+          void list.touch(project, title.value)
+        })
+        await list.touch(project, title.value)
 
         await root.submit(
           // Sent mid-run, it joins the run after the current tool round instead of waiting for it,

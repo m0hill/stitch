@@ -9,13 +9,15 @@
       { "name": "PROJECT", "class_name": "ProjectDO" },
       { "name": "AUTH", "class_name": "AuthDO" },
       { "name": "APP_DATA", "class_name": "AppDataDO" },
-      { "name": "SITES", "class_name": "SiteDO" }
+      { "name": "SITES", "class_name": "SiteDO" },
+      { "name": "LIBRARY", "class_name": "LibraryDO" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["ProjectDO", "AuthDO"] },
     { "tag": "v2", "new_sqlite_classes": ["AppDataDO"] },
-    { "tag": "v3", "new_sqlite_classes": ["SiteDO"] }
+    { "tag": "v3", "new_sqlite_classes": ["SiteDO"] },
+    { "tag": "v4", "new_sqlite_classes": ["LibraryDO"] }
   ],
   // Settings typed into the Cloudflare dashboard (SITE_URL, for publishing) survive each deploy.
   "keep_vars": true,

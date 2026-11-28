@@ -39,7 +39,7 @@ export async function gate(request: Request, env: Env): Promise<Response | undef
     const route = parseRoute(url)
 
     // Pages go to the login page; API calls get a refusal their caller can act on.
-    return (route !== undefined && route.kind !== "preview") || url.pathname === paths.chatgpt || url.pathname === paths.models
+    return (route !== undefined && route.kind !== "preview") || url.pathname === paths.chatgpt || url.pathname === paths.models || url.pathname === paths.projects
       ? new Response("Sign in first", { status: 401 })
       : Response.redirect(`${url.origin}${PATH}?next=${encodeURIComponent(url.pathname + url.search)}`, 302)
   }
