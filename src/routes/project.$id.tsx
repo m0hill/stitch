@@ -20,6 +20,8 @@ export const Route = createFileRoute("/project/$id")({
 
 type Pane = "preview" | "code"
 
+const CODE_START_DELAY_MS = 1000
+
 function Segmented<T extends string>({
   value,
   options,
@@ -68,15 +70,25 @@ function Builder() {
   const { state, prompt, stop, continueRun, configure } = useProject(id)
   const chatgpt = useChatGpt()
   const [pane, setPane] = useState<Pane>("preview")
-  // Both panes stay alive once shown, so switching back shows them as they were, without loading
-  // again. The code waits until it's first opened: its highlighter is large.
-  const [codeOpened, setCodeOpened] = useState(false)
+  // Both panes stay alive, so switching shows them as they were, without loading again. The code
+  // starts out of sight a moment after the app's preview (its files and highlighter, all at once),
+  // so even the first switch to it is instant.
+  const [codeStarted, setCodeStarted] = useState(false)
 
   const showPane = (next: Pane) => {
     setPane(next)
 
-    if (next === "code") setCodeOpened(true)
+    if (next === "code") setCodeStarted(true)
   }
+
+  const connectedOnce = state.version !== ""
+
+  useEffect(() => {
+    if (!connectedOnce) return
+    const timer = setTimeout(() => setCodeStarted(true), CODE_START_DELAY_MS)
+
+    return () => clearTimeout(timer)
+  }, [connectedOnce])
 
   const [device, setDevice] = useState<Device>("desktop")
   const [reloadKey, setReloadKey] = useState(0)
@@ -167,7 +179,7 @@ function Builder() {
         </div>
 
         <div className="min-h-0 flex-1 px-3 pb-3 sm:px-4 sm:pb-4">
-          {codeOpened && (
+          {codeStarted && (
             <div className={`size-full ${pane === "code" ? "" : "hidden"}`}>
               <CodeView id={id} version={state.version} />
             </div>

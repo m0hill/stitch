@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { arr, compile, str } from "@earendil-works/pi-schema"
-import { newProjectId, parseServerMessage, paths, type Attachment, type ClientMessage, type ServerMessage, type Settings } from "../protocol"
+import { arr, compile, nullable, obj, str } from "@earendil-works/pi-schema"
+import { newProjectId, parseServerMessage, paths, type AppFileText, type Attachment, type ClientMessage, type ServerMessage, type Settings } from "../protocol"
 
 type ProjectState = Omit<ServerMessage, "settings"> & { settings: Settings | undefined; connected: boolean }
 
@@ -97,18 +97,15 @@ export function useProject(id: string) {
   }
 }
 
-const fileLists = compile(arr(str()))
+const fileTexts = compile(arr(obj({ path: str(), text: nullable(str()) })))
 
-export async function listFiles(id: string): Promise<string[]> {
-  const list: unknown = await ok(await fetch(paths.files(id))).json()
+/** Every file of the app, with the text of each text file: one request for the whole code view. */
+export async function appFiles(id: string): Promise<AppFileText[]> {
+  const files: unknown = await ok(await fetch(paths.files(id))).json()
 
-  if (!fileLists.check(list)) throw new Error("The file list isn't a list of paths.")
+  if (!fileTexts.check(files)) throw new Error("The file list isn't a list of files.")
 
-  return list
-}
-
-export async function readFile(id: string, path: string): Promise<string> {
-  return await ok(await fetch(paths.file(id, path))).text()
+  return files
 }
 
 function ok(response: Response): Response {

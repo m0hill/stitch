@@ -2,8 +2,8 @@ import { File } from "@pierre/diffs/react"
 import { FileTree, useFileTree } from "@pierre/trees/react"
 import { ChevronDown } from "lucide-react"
 import { useEffect, useState, type CSSProperties } from "react"
-import { listFiles, readFile } from "../lib/project"
-import { imageType, paths } from "../protocol"
+import { appFiles } from "../lib/project"
+import { imageType, paths, type AppFileText } from "../protocol"
 import { APP_LAYOUT } from "../worker/app/layout"
 import { useTheme } from "./Theme"
 
@@ -20,9 +20,8 @@ const TREE_COLORS: CSSProperties = {
 }
 
 export function CodeView({ id, version }: { id: string; version: string }) {
-  const [files, setFiles] = useState<string[]>([])
+  const [files, setFiles] = useState<AppFileText[]>([])
   const [selected, setSelected] = useState<string>(FIRST_FILE)
-  const [text, setText] = useState<string>()
   // On a phone the tree takes the code's place while a file is picked.
   const [browsing, setBrowsing] = useState(false)
   const theme = useTheme()
@@ -42,12 +41,13 @@ export function CodeView({ id, version }: { id: string; version: string }) {
     },
   })
 
+  // Every file with its text in one request, so picking another file needs none.
   useEffect(() => {
     let current = true
-    void listFiles(id).then((list) => {
+    void appFiles(id).then((loaded) => {
       if (!current) return
-      setFiles(list)
-      model.resetPaths(list)
+      setFiles(loaded)
+      model.resetPaths(loaded.map((file) => file.path))
     })
 
     return () => {
@@ -55,17 +55,9 @@ export function CodeView({ id, version }: { id: string; version: string }) {
     }
   }, [id, version, model])
 
-  const shown = files.includes(selected) ? selected : files[0]
-
-  useEffect(() => {
-    if (shown === undefined || imageType(shown) !== undefined) return
-    let current = true
-    void readFile(id, shown).then((content) => current && setText(content))
-
-    return () => {
-      current = false
-    }
-  }, [id, shown, version])
+  const file = files.find((candidate) => candidate.path === selected) ?? files[0]
+  const shown = file?.path
+  const text = file?.text ?? undefined
 
   if (files.length === 0) {
     return (

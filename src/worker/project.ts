@@ -18,7 +18,7 @@ import {
 } from "@earendil-works/pi-durable"
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite"
 import { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
-import { imageType, parseClientMessage, parseRoute, settingsFor, type ClientMessage, type ServerMessage } from "../protocol"
+import { imageType, parseClientMessage, parseRoute, settingsFor, type ClientMessage, type ServerMessage, type AppFileText } from "../protocol"
 import { appBindings, appDatabase, scratchDatabase } from "./app/database"
 import { credentials } from "./auth"
 import { library } from "./library"
@@ -188,8 +188,11 @@ export class ProjectDO extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client })
   }
 
-  async files(): Promise<string[]> {
-    return (await (await this.#fs).appFiles()).map((file) => file.path)
+  /** The app's files for the code view: each text file with its text, pictures by path alone. */
+  async files(): Promise<AppFileText[]> {
+    const decoder = new TextDecoder()
+
+    return (await (await this.#fs).appContents()).map(({ path, data }) => ({ path, text: imageType(path) === undefined ? decoder.decode(data) : null }))
   }
 
   /** An image the person attached, as ChatHistory links it (paths.image). */

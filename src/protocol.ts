@@ -18,6 +18,7 @@ export const paths = {
   /** DELETE deletes the app: its chat, files, data and published copy. */
   project: (id: string) => `/api/projects/${id}`,
   socket: (id: string) => `/api/projects/${id}/ws`,
+  /** GET: every file of the app, as AppFileText. */
   files: (id: string) => `/api/projects/${id}/files`,
   /** `version` (the files' version) keeps a browser from showing a cached older copy. */
   file: (id: string, path: string, version?: string) =>
@@ -300,3 +301,6 @@ function parseJson<T>(text: string, validator: Validator<T>): T | undefined {
     return undefined
   }
 }
+
+/** An app's file in the code view: its text, or null for a picture (shown from paths.file). */
+export type AppFileText = { path: string; text: string | null }
