@@ -1,3 +1,4 @@
+import type { getSupportedThinkingLevels } from "@earendil-works/pi-ai/models"
 import { arr, bool, compile, lit, num, obj, oneOf, opt, str, union, type Static, type Validator } from "@earendil-works/pi-schema"
 
 // What the browser and the Worker share: URLs, the messages over a project's WebSocket, and the
@@ -173,6 +174,9 @@ const AttachmentSchema = obj({
 export type Attachment = Static<typeof AttachmentSchema>
 
 /** Every thinking level, least first, by the names the picker shows. */
+/** A thinking level, as pi-ai names them. */
+type ModelThinkingLevel = ReturnType<typeof getSupportedThinkingLevels>[number]
+
 export const THINKING = {
   off: "No thinking",
   minimal: "Minimal",
@@ -181,7 +185,7 @@ export const THINKING = {
   high: "High",
   xhigh: "Extra high",
   max: "Max",
-} as const
+} as const satisfies Record<ModelThinkingLevel, string>
 
 export type Thinking = keyof typeof THINKING
 

@@ -1,5 +1,5 @@
 import { compile, obj, opt, str } from "@earendil-works/pi-schema"
-import { parseRoute, paths } from "../protocol"
+import { WORDMARK, type Ink } from "../lib/voice"
 
 // Stitch has one user. Everything but published apps and this page waits behind the password in the
 // STITCH_PASSWORD secret; signing in sets a cookie that lasts a year. The cookie is signed with a key
@@ -36,10 +36,8 @@ export async function gate(request: Request, env: Env): Promise<Response | undef
   }
 
   if (!(await signedIn(request, password))) {
-    const route = parseRoute(url)
-
     // Pages go to the login page; API calls get a refusal their caller can act on.
-    return (route !== undefined && route.kind !== "preview") || url.pathname === paths.chatgpt || url.pathname === paths.models || url.pathname === paths.projects
+    return url.pathname.startsWith("/api/")
       ? new Response("Sign in first", { status: 401 })
       : Response.redirect(`${url.origin}${PATH}?next=${encodeURIComponent(url.pathname + url.search)}`, 302)
   }
@@ -94,24 +92,18 @@ const safeNext = (next: string) => (next.startsWith("/") && !next.startsWith("//
 
 const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
 
-// The wordmark's letters, as the app sets them (Logo.tsx): weight, roundness, ink hue and chroma.
-const LETTERS = [
-  [900, 100, 354, 0.19],
-  [250, 0, 96, 0.17],
-  [700, 60, 50, 0.17],
-  [380, 100, 145, 0.18],
-  [820, 0, 96, 0.17],
-  [500, 30, 354, 0.19],
-] as const
+// The riso inks' text shade (styles.css: --color-riso-* at --ink-text-l, 52%), as this page has no
+// app stylesheet.
+const INK_TEXT: Record<Ink, string> = {
+  pink: "oklch(52% 0.19 354)",
+  orange: "oklch(52% 0.17 50)",
+  yellow: "oklch(52% 0.17 96)",
+  green: "oklch(52% 0.18 145)",
+}
 
-const wordmark = "stitch"
-  .split("")
-  .map((letter, index) => {
-    const [weight, rond, hue, chroma] = LETTERS[index] ?? LETTERS[0]
-
-    return `<span style="font-weight:${weight};font-variation-settings:'ROND' ${rond};color:oklch(52% ${chroma} ${hue})">${letter}</span>`
-  })
-  .join("")
+const wordmark = WORDMARK.map(
+  ([letter, weight, rond, ink]) => `<span style="font-weight:${weight};font-variation-settings:'ROND' ${rond};color:${INK_TEXT[ink]}">${letter}</span>`,
+).join("")
 
 // The picture is public/art/fields.png, drawn in code (art/fields.py): pixel art in flat inks, so
 // it's shown at a whole number of screen pixels per pixel, never smoothed.

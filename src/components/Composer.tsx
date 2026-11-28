@@ -81,7 +81,7 @@ export function Composer({
   const submit = () => {
     const text = draft.text.trim()
 
-    if (disabled || (text === "" && draft.images.length === 0)) return
+    if (text === "" && draft.images.length === 0) return
     onSubmit({ text, images: draft.images })
     onChange(EMPTY_DRAFT)
     setNotice("")

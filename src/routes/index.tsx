@@ -60,7 +60,7 @@ const number = (index: number) => String(index + 1).padStart(2, "0")
 
 function Home() {
   const navigate = useNavigate()
-  const { apps, remove } = useApps()
+  const { apps, failed, refresh, remove } = useApps()
   const [draft, setDraft] = useState(EMPTY_DRAFT)
   const [settings, setSettings] = useState<Settings>()
   const hello = useGreeting().split(" ")
@@ -136,6 +136,15 @@ function Home() {
             </div>
           </div>
         </section>
+
+        {failed && (
+          <p className="mt-24 text-muted sm:mt-32">
+            Couldn't load your apps.{" "}
+            <button type="button" onClick={refresh} className="link cursor-pointer font-medium text-foreground">
+              Try again
+            </button>
+          </p>
+        )}
 
         {apps.length > 0 && (
           <section aria-label="Your apps" className="mt-24 sm:mt-32">

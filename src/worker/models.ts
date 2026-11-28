@@ -42,7 +42,7 @@ function catalogueOf(ids: string): ModelOption[] {
         return []
       }
 
-      const supported = getSupportedThinkingLevels(model).filter(isThinking)
+      const supported = getSupportedThinkingLevels(model)
       const unsupported = wanted.filter((level) => !supported.some((offered) => offered === level))
 
       if (unsupported.length > 0) console.error(`MODELS: ${id} doesn't support thinking ${unsupported.join(", ")}; leaving it out.`)
@@ -88,9 +88,8 @@ export const agentChange = ({ model, thinking }: Settings): AgentChange => ({ mo
 /** The settings a conversation runs with, fitted to the models on offer now. */
 export function settingsOf(view: ConversationView, options: readonly ModelOption[]): Settings {
   const agent = viewDoc(view, AgentDoc)
-  const thinking = agent?.thinkingLevel
 
-  return settingsFor(options, { model: agent?.model?.modelId, thinking: thinking !== undefined && isThinking(thinking) ? thinking : undefined })
+  return settingsFor(options, { model: agent?.model?.modelId, thinking: agent?.thinkingLevel })
 }
 
 /** paths.models. */

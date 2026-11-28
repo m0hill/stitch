@@ -12,12 +12,22 @@ async function fetchApps(): Promise<AppEntry[]> {
   return apps
 }
 
-/** The apps, newest first, read again whenever the page comes back into view; undefined until loaded. */
+/** The apps, newest first, read again whenever the page comes back into view. */
 export function useApps() {
-  const [apps, setApps] = useState<AppEntry[]>()
+  const [apps, setApps] = useState<AppEntry[]>([])
+  // Shown rather than an empty list, which would read as the apps being gone.
+  const [failed, setFailed] = useState(false)
 
   const refresh = useCallback(() => {
-    fetchApps().then(setApps, console.error)
+    fetchApps()
+      .then((loaded) => {
+        setApps(loaded)
+        setFailed(false)
+      })
+      .catch((error) => {
+        console.error(error)
+        setFailed(true)
+      })
   }, [])
 
   useEffect(() => {
@@ -34,14 +44,14 @@ export function useApps() {
 
   /** Deletes the app for good: its chat, files, data and published copy. */
   const remove = async (id: string) => {
-    setApps((current) => current?.filter((app) => app.id !== id))
+    setApps((current) => current.filter((app) => app.id !== id))
     const response = await fetch(paths.project(id), { method: "DELETE" })
 
     if (!response.ok) console.error(`Deleting ${id}: ${response.status}`)
     refresh()
   }
 
-  return { apps: apps ?? [], remove }
+  return { apps, failed, refresh, remove }
 }
 
 export function timeAgo(at: number): string {
