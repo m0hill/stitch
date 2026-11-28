@@ -4,6 +4,7 @@ import { library } from "./worker/library"
 import { gate, isSignedIn } from "./worker/login"
 import { modelsRoute } from "./worker/models"
 import { publishRoute, serveSite } from "./worker/publish"
+import { EARLY_SOCKET_SCRIPT } from "./lib/project"
 import { parseRoute, paths } from "./protocol"
 import { Timing } from "./worker/timing"
 
@@ -55,7 +56,7 @@ async function respond(request: Request, env: Env, timing: Timing): Promise<Resp
 
   const route = parseRoute(url)
 
-  if (route === undefined) return await handler.fetch(request)
+  if (route === undefined) return withEarlySocket(await handler.fetch(request))
 
   if (route.kind === "invalid") return new Response(route.reason, { status: 400 })
   const project = env.PROJECT.get(env.PROJECT.idFromName(route.id))
@@ -85,4 +86,14 @@ async function respond(request: Request, env: Env, timing: Timing): Promise<Resp
     case "unknown":
       return new Response("Not found", { status: 404 })
   }
+}
+
+// EARLY_SOCKET_SCRIPT first in the head, before the stylesheet React puts there: a browser runs an
+// inline script only once the stylesheets before it have loaded.
+function withEarlySocket(page: Response): Response {
+  if (!(page.headers.get("Content-Type") ?? "").startsWith("text/html")) return page
+
+  return new HTMLRewriter()
+    .on("head", { element: (head) => void head.prepend(`<script>${EARLY_SOCKET_SCRIPT}</script>`, { html: true }) })
+    .transform(page)
 }

@@ -1,7 +1,6 @@
 import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router"
 import { useEffect, type ReactNode } from "react"
 import { THEME_SCRIPT } from "../components/Theme"
-import { EARLY_SOCKET_SCRIPT } from "../lib/project"
 import appCss from "../styles.css?url"
 
 export const Route = createRootRoute({
@@ -61,7 +60,6 @@ function Shell({ children }: { children: ReactNode }) {
       <head>
         {/* The server and browser builds print the function differently; the server's copy runs. */}
         <script suppressHydrationWarning dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
-        <script suppressHydrationWarning dangerouslySetInnerHTML={{ __html: EARLY_SOCKET_SCRIPT }} />
         <HeadContent />
       </head>
       <body className="text-base leading-relaxed">
