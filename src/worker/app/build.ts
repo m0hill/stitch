@@ -70,6 +70,23 @@ export class AppBuilder {
     return new AppBuilder(source, db, owner)
   }
 
+  /**
+   * Gives `owner` the build another builder sharing `db` stored for the same files, so it needn't
+   * bundle them again: publishing reuses the preview's build.
+   */
+  static async share(db: DurableObjectSqliteDatabase, from: { owner: string; version: string }, to: { owner: string; version: string }): Promise<void> {
+    await db.transaction(async (tx) => {
+      await tx.run("DELETE FROM app_builds WHERE owner = ?", to.owner)
+      await tx.run(
+        "INSERT INTO app_builds (owner, version, kind, name, text, data) SELECT ?, ?, kind, name, text, data FROM app_builds WHERE owner = ? AND version = ?",
+        to.owner,
+        to.version,
+        from.owner,
+        from.version,
+      )
+    })
+  }
+
   /** The build of the source's current files, made once per version. */
   async build(): Promise<Build> {
     // The version first: files changed after it are built under this older version, which no
