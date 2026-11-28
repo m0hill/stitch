@@ -15,9 +15,9 @@ One Worker serves everything. `src/server.ts` is its entry and only dispatches. 
 | `src/components/`, `src/lib/` | Its parts, and `useProject()`, which keeps a project's chat and files in sync. Your apps are listed from `localStorage`. |
 | `src/worker/project.ts` | `ProjectDO`, one per app. Runs a [pi-durable](https://github.com/earendil-works/pi/tree/main/packages/durable) Harness on the object's SQLite, so a run survives eviction and resumes on the alarm, and streams the chat to browsers. |
 | `src/worker/chat.ts` | Turns pi-durable's conversation view into the chat the UI shows: what each side said, and whether the builder is working. Also how a person's message (text, then attached images) is stored. |
+| `src/worker/models.ts` | The models on offer and each project's model and thinking level, kept in its conversation's settings. Names and thinking levels come from pi-ai; `MODELS` picks which models show (see [Models](#models)). |
 | `src/worker/title.ts` | The project's name: the first line of the first message at once, then a short name the model picks. |
 | `src/worker/tools.ts` | The builder's tools (pi-durable's `read`, `write` and `edit`, `list_files`, `database` and `skill`) and how the chat names each call. A new tool lands here. |
-| `src/worker/direction.ts` | Each app's dealt look: a theme (colors and fonts, written into the starting page) and a brief, picked from the project's id so it holds across turns. Pages meant to win someone over replace the theme. |
 | `src/worker/prompt.ts` | What the agent is told: who it talks to, then `app/prompt.ts`. |
 | `src/worker/app/` | Everything a generated app relies on, so a change to apps lands here. `layout.ts` names its files; `template.ts` is what it starts as (React + TypeScript with Tailwind and zod, a [Hono](https://hono.dev) server, and helpers in `src/lib` for stores, saved data, server data and a clock); `prompt.ts` describes both to the agent. |
 | `src/worker/app/build.ts` | Builds the app with [`@cloudflare/worker-bundler`](https://www.npmjs.com/package/@cloudflare/worker-bundler) (esbuild in the Worker), once per file version. Installs npm packages from `package.json` once and keeps them in the project's SQLite. A missing package or import is a build error. `preview.ts` serves a build, for the preview and for published apps. |
@@ -60,9 +60,21 @@ Published apps each get an address of their own, so publishing needs a domain on
 2. In the `stitch` Worker's **Settings → Domains & Routes**, add the route `*.apps.example.com/*`.
 3. In its **Settings → Variables and Secrets**, add a text variable `SITE_URL` set to `https://*.apps.example.com`.
 
+Stitch itself can live beside its apps: give the Worker a custom domain such as `stitch.example.com` and set `SITE_URL` to `https://*.example.com`. An address where nothing is published opens Stitch, and no app can take Stitch's own.
+
 Deploys keep what you set there (`keep_vars` in `wrangler.jsonc`), so there's nothing to change in the code.
 
 Published apps are public; everything else stays behind the password.
+
+### Models
+
+The picker offers GPT-6 Luna, GPT-6.1 Terra and GPT-6.1 Sol, each with every thinking level it supports, starting at medium. To change that, add a text variable `MODELS` in the same place: OpenAI model ids, comma-separated, the first one the default for new projects. After an id you can list the thinking levels to offer (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), the first of them its default:
+
+```
+gpt-6.1-sol low medium, gpt-6.1-terra
+```
+
+offers Sol at low or medium, starting at low, and Terra at every level it supports. Any model pi-ai knows works, with no code change; updating pi-ai brings newer ones. Names or levels it doesn't know are left out, and logged.
 
 ## Run locally
 

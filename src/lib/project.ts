@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { arr, compile, str } from "@earendil-works/pi-schema"
-import { newProjectId, parseServerMessage, paths, type Attachment, type ClientMessage, type ServerMessage } from "../protocol"
+import { newProjectId, parseServerMessage, paths, type Attachment, type ClientMessage, type ServerMessage, type Settings } from "../protocol"
 
-type ProjectState = ServerMessage & { connected: boolean }
+type ProjectState = Omit<ServerMessage, "settings"> & { settings: Settings | undefined; connected: boolean }
 
 const INITIAL: ProjectState = {
   connected: false,
   title: "",
+  settings: undefined,
   chat: { items: [], busy: false, retrying: false, ended: undefined },
   version: "",
   sites: undefined,
@@ -15,12 +16,13 @@ const INITIAL: ProjectState = {
 
 // The first message of a project started on the home page, waiting for the builder page to send
 // it. Kept in memory, so reloading the builder doesn't send it again.
-const firstMessages = new Map<string, ClientMessage>()
+const firstMessages = new Map<string, ClientMessage[]>()
 
-/** Makes a project whose first message is `text`, for the builder page to open. */
-export function startProject(text: string, images: Attachment[]): string {
+/** Makes a project whose first message is `text`, for the builder page to open; `settings` undefined keeps the default. */
+export function startProject(text: string, images: Attachment[], settings: Settings | undefined): string {
   const id = newProjectId()
-  firstMessages.set(id, { type: "prompt", text, images })
+  const prompt: ClientMessage = { type: "prompt", text, images }
+  firstMessages.set(id, settings === undefined ? [prompt] : [{ type: "settings", settings }, prompt])
 
   return id
 }
@@ -35,7 +37,7 @@ export function useProject(id: string) {
 
     if (first !== undefined) {
       firstMessages.delete(id)
-      queue.current.push(JSON.stringify(first))
+      queue.current.push(...first.map((message) => JSON.stringify(message)))
     }
 
     let closed = false
@@ -91,6 +93,7 @@ export function useProject(id: string) {
     prompt: useCallback((text: string, images: Attachment[]) => send({ type: "prompt", text, images }), [send]),
     stop: useCallback(() => send({ type: "stop" }), [send]),
     continueRun: useCallback(() => send({ type: "continue" }), [send]),
+    configure: useCallback((settings: Settings) => send({ type: "settings", settings }), [send]),
   }
 }
 

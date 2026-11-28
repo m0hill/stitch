@@ -1,6 +1,7 @@
 import type { Models } from "@earendil-works/pi-ai/models"
 import type { ModelRef } from "@earendil-works/pi-durable"
 import type { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
+import { STREAM } from "./models"
 
 const TITLE_PROMPT =
   "Name the app this person wants built, in 2 to 4 plain words, like a project title: \"Morning habit tracker\", \"Bakery website\". Sentence case, no quotes, no full stop. Reply with the name only."
@@ -48,7 +49,7 @@ export class ProjectTitle {
     const reply = await models.completeSimple(model, {
       systemPrompt: TITLE_PROMPT,
       messages: [{ role: "user", content: prompt, timestamp: Date.now() }],
-    })
+    }, STREAM)
 
     const name = reply.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("").trim().replace(/^["']|["'.]$/g, "")
 

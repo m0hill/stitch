@@ -1,9 +1,7 @@
 import { DurableObject } from "cloudflare:workers"
 import type { Credential, CredentialInfo, CredentialStore } from "@earendil-works/pi-ai"
 import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth"
-import { createModels } from "@earendil-works/pi-ai/models"
-import { openaiProvider } from "@earendil-works/pi-ai/providers/openai"
-import { compile, obj, str } from "@earendil-works/pi-schema"
+import { compile, num, obj, str } from "@earendil-works/pi-schema"
 import type { ChatGptState } from "../protocol"
 
 // pi-ai finds its OAuth code (token refresh) through import.meta.url, which a bundled Worker lacks;
@@ -12,19 +10,105 @@ registerBunOAuthFlows()
 
 type Credentials = Record<string, Credential>
 
-type SignIn = {
-  /** OpenAI's sign-in page, once the login has made it. */
-  url?: string
-  error?: string
-  /** Hands the login the address the browser ended on; set while it waits for one. */
-  paste?: (address: string) => void
-  /** Settles when the login does. */
-  done: Promise<void>
-}
-
 const KEY = "credentials"
 const PROVIDER = "openai"
-const DEVICE_KEY = "device"
+const PENDING_KEY = "sign-in"
+
+// ChatGPT's sign-in, as pi-ai's (auth/oauth/openai-codex.js) does it, which doesn't export its parts.
+// Its own flow waits in memory for the paste and listens on a local port, neither of which lasts on
+// a server: the object can be put to sleep while the owner is on OpenAI's page. Here every step is
+// one request, and what the next needs is kept in storage.
+const CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
+const AUTHORIZE_URL = "https://auth.openai.com/oauth/authorize"
+const TOKEN_URL = "https://auth.openai.com/oauth/token"
+const REDIRECT_URI = "http://localhost:1455/auth/callback"
+const ACCOUNT_CLAIM = "https://api.openai.com/auth"
+
+/** How long a started sign-in's page stays usable. */
+const SIGN_IN_MS = 15 * 60_000
+
+/** A sign-in waiting for the address the browser ended on. */
+type Pending = { url: string; state: string; verifier: string; startedAt: number }
+
+const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+
+const randomText = (size: number) => base64url(crypto.getRandomValues(new Uint8Array(size)))
+
+async function startSignIn(): Promise<Pending> {
+  const verifier = randomText(32)
+  const challenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))))
+  const state = randomText(16)
+  const url = new URL(AUTHORIZE_URL)
+
+  for (const [name, value] of Object.entries({
+    response_type: "code",
+    client_id: CLIENT_ID,
+    redirect_uri: REDIRECT_URI,
+    scope: "openid profile email offline_access",
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+    state,
+    id_token_add_organizations: "true",
+    codex_cli_simplified_flow: "true",
+    originator: "Stitch",
+  })) {
+    url.searchParams.set(name, value)
+  }
+
+  return { url: url.toString(), state, verifier, startedAt: Date.now() }
+}
+
+const tokens = compile(obj({ access_token: str(), refresh_token: str(), expires_in: num() }))
+
+const accountClaims = compile(obj({ [ACCOUNT_CLAIM]: obj({ chatgpt_account_id: str() }) }))
+
+/** The ChatGPT account an access token is for, from its claims. */
+function accountOf(access: string): string {
+  const payload = access.split(".")[1] ?? ""
+  const claims: unknown = JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/")))
+
+  if (!accountClaims.check(claims)) throw new Error("OpenAI's reply names no ChatGPT account.")
+
+  return claims[ACCOUNT_CLAIM].chatgpt_account_id
+}
+
+/** A pasted address that can't finish the sign-in; another paste still can. */
+class BadPaste extends Error {}
+
+/** Trades the code in the address the browser ended on for a login. */
+async function finish(pending: Pending, address: string): Promise<Credential> {
+  let callback: URL
+
+  try {
+    callback = new URL(address.trim())
+  } catch {
+    throw new BadPaste("That isn't the address of the page the sign-in ended on.")
+  }
+
+  const code = callback.searchParams.get("code")
+
+  if (code === null) throw new BadPaste("That address has no sign-in code in it. Copy the whole address of the page that wouldn't load.")
+
+  if (callback.searchParams.get("state") !== pending.state) throw new BadPaste("That address is from a different sign-in. Use the newest one.")
+
+  const response = await fetch(TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "authorization_code", client_id: CLIENT_ID, code, code_verifier: pending.verifier, redirect_uri: REDIRECT_URI }),
+  })
+
+  const reply: unknown = await response.json().catch(() => undefined)
+
+  if (!response.ok || !tokens.check(reply)) throw new Error(`OpenAI didn't accept the sign-in (${response.status}). Start again.`)
+
+  return {
+    type: "oauth",
+    access: reply.access_token,
+    refresh: reply.refresh_token,
+    expires: Date.now() + reply.expires_in * 1000,
+    accountId: accountOf(reply.access_token),
+  }
+}
 
 // The one place the ChatGPT login lives. Refreshing rotates the refresh token, so every project must
 // share this copy: two copies would refresh in turn and log each other out.
@@ -34,7 +118,6 @@ const DEVICE_KEY = "device"
 // load and the owner pastes its address into Stitch, which finishes the login with it.
 export class AuthDO extends DurableObject<Env> {
   #chain: Promise<unknown> = Promise.resolve()
-  #signIn: SignIn | undefined
 
   async #load(): Promise<Credentials> {
     return (await this.ctx.storage.get<Credentials>(KEY)) ?? {}
@@ -82,75 +165,50 @@ export class AuthDO extends DurableObject<Env> {
     })
   }
 
-  async state(): Promise<ChatGptState> {
-    if (this.#signIn !== undefined) return { connected: false, signIn: { url: this.#signIn.url, error: this.#signIn.error } }
+  async #pending(): Promise<Pending | undefined> {
+    const pending = await this.ctx.storage.get<Pending>(PENDING_KEY)
 
-    return { connected: (await this.read(PROVIDER)) !== undefined }
+    return pending !== undefined && Date.now() - pending.startedAt < SIGN_IN_MS ? pending : undefined
   }
 
-  /** Starts a sign-in, or keeps the one going; answers once its page's address is ready. */
+  async state(): Promise<ChatGptState> {
+    if ((await this.read(PROVIDER)) !== undefined) return { connected: true }
+    const pending = await this.#pending()
+
+    return { connected: false, signIn: pending === undefined ? undefined : { url: pending.url } }
+  }
+
+  /** Starts a sign-in, or keeps the one going: its page works only with its own code. */
   async signIn(): Promise<ChatGptState> {
-    if (this.#signIn === undefined || this.#signIn.error !== undefined) {
-      const models = createModels({ credentials: storeOf(this) })
-      models.setProvider(openaiProvider())
-      const deviceId = await this.#deviceId()
-      const signIn: SignIn = { done: Promise.resolve() }
-      this.#signIn = signIn
-      // The address comes from the login's first step, before it waits for the paste.
-      let ready = () => {}
-      const urlReady = new Promise<void>((resolve) => (ready = resolve))
-
-      signIn.done = (async () => {
-        try {
-          await models.login(
-            PROVIDER,
-            "oauth",
-            {
-              // The one thing it asks for: the address the browser ended on.
-              prompt: () => new Promise((resolve) => (signIn.paste = resolve)),
-              notify: (event) => {
-                if (event.type !== "auth_url") return
-                signIn.url = event.url
-                ready()
-              },
-            },
-            { getDeviceId: () => deviceId, agentName: "Stitch" },
-          )
-
-          if (this.#signIn === signIn) this.#signIn = undefined
-        } catch (error) {
-          signIn.error = error instanceof Error ? error.message : String(error)
-          signIn.paste = undefined
-        }
-      })()
-      await Promise.race([urlReady, signIn.done])
-    }
+    if ((await this.#pending()) === undefined) await this.ctx.storage.put(PENDING_KEY, await startSignIn())
 
     return await this.state()
   }
 
   /** Finishes the sign-in with the address the browser ended on after signing in. */
   async finishSignIn(address: string): Promise<ChatGptState> {
-    const signIn = this.#signIn
+    const pending = await this.#pending()
 
-    if (signIn?.paste === undefined) return await this.state()
-    signIn.paste(address)
-    await signIn.done
+    if (pending === undefined) return { connected: false, signIn: { error: "That sign-in has expired. Start again." } }
 
-    return await this.state()
+    try {
+      const credential = await finish(pending, address)
+      await this.#serialize(async () => {
+        await this.ctx.storage.put(KEY, { ...(await this.#load()), [PROVIDER]: credential })
+        await this.ctx.storage.delete(PENDING_KEY)
+      })
+
+      return { connected: true }
+    } catch (error) {
+      // A wrong paste can be fixed; anything else used up the code, so it takes a new sign-in.
+      const message = error instanceof Error ? error.message : String(error)
+
+      if (error instanceof BadPaste) return { connected: false, signIn: { url: pending.url, error: message } }
+      await this.ctx.storage.delete(PENDING_KEY)
+
+      return { connected: false, signIn: { error: message } }
+    }
   }
-
-  // OpenAI wants the same id for this installation every time it signs in.
-  async #deviceId(): Promise<string> {
-    const stored = await this.ctx.storage.get<string>(DEVICE_KEY)
-
-    if (stored !== undefined) return stored
-    const id = crypto.randomUUID()
-    await this.ctx.storage.put(DEVICE_KEY, id)
-
-    return id
-  }
-
 }
 
 type Credentialed = Pick<AuthDO, "read" | "list" | "modify" | "remove">

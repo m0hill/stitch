@@ -24,6 +24,8 @@ export const paths = {
   /** The ChatGPT login (ChatGptState): GET reads it, POST starts signing in, or finishes it given
    * `{ callback }`, the address the browser ended on. */
   chatgpt: "/api/chatgpt",
+  /** The models on offer (modelOptions). */
+  models: "/api/models",
   /** POST `{ address }` publishes the app as it is now; DELETE unpublishes it. */
   publish: (id: string) => `/api/projects/${id}/publish`,
 }
@@ -157,10 +159,63 @@ const AttachmentSchema = obj({
 
 export type Attachment = Static<typeof AttachmentSchema>
 
+/** Every thinking level, least first, by the names the picker shows. */
+export const THINKING = {
+  off: "No thinking",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+} as const
+
+export type Thinking = keyof typeof THINKING
+
+// SAFETY: Object.keys of a const object lists exactly its keys.
+const THINKING_LEVELS = Object.keys(THINKING) as Thinking[]
+
+const ThinkingSchema = oneOf(THINKING_LEVELS)
+
+/** A model on offer: the thinking levels it offers, least first, and the one new projects start at. */
+const ModelOptionSchema = obj({ id: str(), name: str(), levels: arr(ThinkingSchema, { minItems: 1 }), thinking: ThinkingSchema })
+
+/** A model the builder can use, with the thinking levels it supports, least first. */
+export type ModelOption = Static<typeof ModelOptionSchema>
+
+/** The models on offer (paths.models); the first is the default. */
+export const modelOptions = compile(arr(ModelOptionSchema, { minItems: 1 }))
+
+const SettingsSchema = obj({ model: str(), thinking: ThinkingSchema })
+
+/** Which model builds a project, and how hard it thinks. */
+export type Settings = Static<typeof SettingsSchema>
+
+/** Of `levels`, the one nearest `target`. */
+export function nearest(levels: readonly Thinking[], target: Thinking): Thinking {
+  const distance = (level: Thinking) => Math.abs(THINKING_LEVELS.indexOf(level) - THINKING_LEVELS.indexOf(target))
+
+  return levels.reduce((best, level) => (distance(level) < distance(best) ? level : best), levels[0] ?? target)
+}
+
+/**
+ * `model` at `thinking`, fitted to what's on offer: a model not on offer gives way to the first
+ * one, and a level the model lacks to its nearest. Undefined asks for the default: the first model,
+ * and the model's own default level.
+ */
+export function settingsFor(options: readonly ModelOption[], wanted?: Partial<Settings>): Settings {
+  const option = options.find((candidate) => candidate.id === wanted?.model) ?? options[0]
+
+  if (option === undefined) throw new Error("No models on offer")
+
+  return { model: option.id, thinking: nearest(option.levels, wanted?.thinking ?? option.thinking) }
+}
+
 const ClientMessageSchema = union([
   obj({ type: lit("prompt"), text: str(), images: arr(AttachmentSchema, { maxItems: IMAGE_LIMITS.count }) }),
   obj({ type: lit("stop") }),
   obj({ type: lit("continue") }),
+  obj({ type: lit("settings"), settings: SettingsSchema }),
 ])
 
 export type ClientMessage = Static<typeof ClientMessageSchema>
@@ -199,6 +254,7 @@ export type ChatState = Static<typeof ChatStateSchema>
 const ServerMessageSchema = obj({
   /** The first line of the first message; empty before one. */
   title: str(),
+  settings: SettingsSchema,
   chat: ChatStateSchema,
   /** The app's files' version: changes whenever any file does. */
   version: str(),

@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { ArrowLeft, Code2, ExternalLink, Eye, Monitor, RotateCw, Smartphone } from "lucide-react"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { useChatGpt } from "../components/ChatGpt"
 import { Chat } from "../components/Chat"
 import { CodeView } from "../components/CodeView"
 import { Preview, type Device } from "../components/Preview"
@@ -65,7 +66,8 @@ function IconButton({ label, onClick, href, children }: { label: string; onClick
 
 function Builder() {
   const { id } = Route.useParams()
-  const { state, prompt, stop, continueRun } = useProject(id)
+  const { state, prompt, stop, continueRun, configure } = useProject(id)
+  const chatgpt = useChatGpt()
   const [pane, setPane] = useState<Pane>("preview")
   const [device, setDevice] = useState<Device>("desktop")
   const [reloadKey, setReloadKey] = useState(0)
@@ -111,7 +113,10 @@ function Builder() {
             <Chat
               projectId={id}
               chat={state.chat}
+              settings={state.settings}
+              onSettings={configure}
               connected={state.connected}
+              ready={chatgpt.state?.connected !== false}
               onPrompt={(draft) => prompt(draft.text, draft.images)}
               onStop={stop}
               onContinue={continueRun}

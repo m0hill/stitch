@@ -13,30 +13,27 @@ import {
   type ConversationView,
   type ConversationWatch,
   type EntryId,
-  type ModelRef,
   type Wake,
 } from "@earendil-works/pi-durable"
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite"
 import { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
-import { imageType, parseClientMessage, type ServerMessage } from "../protocol"
+import { imageType, parseClientMessage, settingsFor, type ClientMessage, type ServerMessage } from "../protocol"
 import { appBindings, appDatabase } from "./app/database"
 import { credentials } from "./auth"
 import { ChatHistory, imagesOf, userContent } from "./chat"
 import { serveApp } from "./app/preview"
 import { Published, sites, type PublishResult } from "./publish"
-import { dealLook, directionSection } from "./direction"
 import { SYSTEM_PROMPT } from "./prompt"
 import { skillsSection } from "./skills"
 import { AppBuilder } from "./app/build"
 import { buildCheck } from "./app/check"
 import { fromBase64, saveAttachments } from "./app/images"
 import { appTemplate } from "./app/template"
+import { agentChange, catalogue, modelRef, settingsOf, STREAM } from "./models"
 import { ProjectTitle } from "./title"
 import { builderTools } from "./tools"
 import { APP_ROOT, SqliteFs } from "./vfs"
 
-// Set when a conversation is created: existing projects keep the model they started with.
-const MODEL = { provider: "openai", modelId: "gpt-6-luna" } satisfies ModelRef
 const context = BACKGROUND_CONTEXT
 const HEARTBEAT_MS = 60_000
 
@@ -54,6 +51,8 @@ export class ProjectDO extends DurableObject<Env> {
   #agent: Promise<Agent> | undefined
   #watching: Promise<ConversationWatch> | undefined
   #last: ServerMessage | undefined
+  // Messages are handled in the order they came: a new project's settings go before its first prompt.
+  #messages: Promise<unknown> = Promise.resolve()
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
@@ -63,7 +62,7 @@ export class ProjectDO extends DurableObject<Env> {
     this.#db = db
     this.#fs = (async () => {
       const fs = await SqliteFs.open(`project:${id}`, db)
-      await fs.seed(appTemplate(dealLook(id).theme))
+      await fs.seed(appTemplate())
 
       return fs
     })()
@@ -97,7 +96,7 @@ export class ProjectDO extends DurableObject<Env> {
           name: "builder",
           tools: builderTools(fs, appDatabase(this.env, this.#id)),
           hooks: [buildCheck(await this.#builder, fs)],
-          sections: [section("preamble", () => SYSTEM_PROMPT, { tag: false }), skillsSection, directionSection(this.#id)],
+          sections: [section("preamble", () => SYSTEM_PROMPT, { tag: false }), skillsSection],
         }),
       )
 
@@ -107,11 +106,14 @@ export class ProjectDO extends DurableObject<Env> {
           models,
           registry,
           conversationCreated: (tx, conversation) =>
-            configure(tx, conversation.id, { model: MODEL, thinkingLevel: "max", cwd: APP_ROOT }),
+            configure(tx, conversation.id, { ...agentChange(settingsFor(catalogue(this.env))), cwd: APP_ROOT }),
           env: () => fs,
           onWake: (wake) => void this.#arm(wake).catch(() => this.ctx.abort("Alarm write failed")),
           onReport: (report) => console.error("harness report", report.kind, report.error),
-          settings: { afterFailedRun: "continue" },
+          settings: {
+            afterFailedRun: "continue",
+            stream: STREAM,
+          },
         },
         context,
       )
@@ -257,13 +259,18 @@ export class ProjectDO extends DurableObject<Env> {
     const message = data instanceof ArrayBuffer ? undefined : parseClientMessage(data)
 
     if (message === undefined) return
+    const handled = this.#messages.then(() => this.#handle(message))
+    this.#messages = handled.catch(() => undefined)
+    await handled
+  }
 
+  async #handle(message: ClientMessage): Promise<void> {
     await this.#work(async ({ root, models }) => {
       if (message.type === "stop") await root.abort(context)
 
       if (message.type === "prompt") {
         const title = await this.#title
-        await title.nameFrom(message.text, models, MODEL, () => this.#update({ title: title.value }))
+        await title.nameFrom(message.text, models, modelRef(settingsFor(catalogue(this.env)).model), () => this.#update({ title: title.value }))
 
         await root.submit(
           // Sent mid-run, it joins the run after the current tool round instead of waiting for it,
@@ -278,6 +285,8 @@ export class ProjectDO extends DurableObject<Env> {
           context,
         )
       }
+
+      if (message.type === "settings") await root.configure(agentChange(settingsFor(catalogue(this.env), message.settings)), context)
 
       if (message.type === "continue") {
         try {
@@ -350,6 +359,7 @@ export class ProjectDO extends DurableObject<Env> {
   async #render(history: ChatHistory, view: ConversationView): Promise<void> {
     this.#last = {
       title: (await this.#title).value,
+      settings: settingsOf(view, catalogue(this.env)),
       chat: await history.state(view, context),
       version: await (await this.#fs).version(),
       sites: sites(this.env),

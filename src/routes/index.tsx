@@ -3,11 +3,12 @@ import { X } from "lucide-react"
 import { useState, useSyncExternalStore } from "react"
 import { ConnectChatGpt, useChatGpt } from "../components/ChatGpt"
 import { Composer, EMPTY_DRAFT, type Draft } from "../components/Composer"
+import { ModelPicker } from "../components/ModelPicker"
 import { Wordmark } from "../components/Logo"
 import { ThemeToggle } from "../components/Theme"
 import { iconButtonClass } from "../components/ui"
 import { startProject } from "../lib/project"
-import { paths } from "../protocol"
+import { paths, type Settings } from "../protocol"
 import { removeRecent, timeAgo, useRecents } from "../lib/recents"
 import { inkStyle, voiceStyle } from "../lib/voice"
 
@@ -61,11 +62,14 @@ function Home() {
   const navigate = useNavigate()
   const recents = useRecents()
   const [draft, setDraft] = useState(EMPTY_DRAFT)
+  const [settings, setSettings] = useState<Settings>()
   const hello = useGreeting().split(" ")
   const chatgpt = useChatGpt()
+  // Building runs on the ChatGPT plan, so nothing can start until it's connected.
+  const ready = chatgpt.state?.connected === true
 
   const start = ({ text, images }: Draft) => {
-    void navigate({ to: "/project/$id", params: { id: startProject(text, images) } })
+    void navigate({ to: "/project/$id", params: { id: startProject(text, images, settings) } })
   }
 
   return (
@@ -75,9 +79,6 @@ function Home() {
           <Wordmark />
         </Link>
         <span className="flex-1" />
-        <span className="label text-subtle max-sm:hidden">
-          {recents.length === 0 ? "" : `${recents.length} ${recents.length === 1 ? "app" : "apps"}`}
-        </span>
         <div className="-mr-2">
           <ThemeToggle />
         </div>
@@ -108,10 +109,16 @@ function Home() {
             <Composer
               size="large"
               autoFocus
+              disabled={!ready}
               draft={draft}
               onChange={setDraft}
-              placeholder="Describe an app in plain words: a to-do list that sorts tasks by how urgent they are…"
+              placeholder={
+                chatgpt.state?.connected === false
+                  ? "Connect ChatGPT above to start building."
+                  : "Describe an app in plain words: a to-do list that sorts tasks by how urgent they are…"
+              }
               onSubmit={start}
+              extra={<ModelPicker settings={settings} onChange={setSettings} />}
             />
             <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 pl-1">
               <span className="label text-subtle">Try</span>
@@ -119,8 +126,9 @@ function Home() {
                 <button
                   key={idea.label}
                   type="button"
+                  disabled={!ready}
                   onClick={() => setDraft({ ...draft, text: idea.prompt })}
-                  className="link cursor-pointer py-1 text-[15px] font-medium"
+                  className="link cursor-pointer py-1 text-[15px] font-medium disabled:pointer-events-none disabled:opacity-40"
                 >
                   {idea.label}
                 </button>

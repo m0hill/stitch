@@ -1,5 +1,5 @@
 import { ArrowUp, ImagePlus, Square, X } from "lucide-react"
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { toAttachment, viewUrl } from "../lib/images"
 import { IMAGE_LIMITS, type Attachment } from "../protocol"
 import { iconButtonClass } from "./ui"
@@ -14,10 +14,14 @@ type Props = {
   onChange: (draft: Draft) => void
   placeholder: string
   busy?: boolean
+  /** Everything greyed out and inert, the picker in `extra` too. */
+  disabled?: boolean
   autoFocus?: boolean
   size?: "large" | "regular"
   onSubmit: (draft: Draft) => void
   onStop?: () => void
+  /** Shown beside the send button. */
+  extra?: ReactNode
 }
 
 export function Composer({
@@ -25,15 +29,20 @@ export function Composer({
   onChange,
   placeholder,
   busy = false,
+  disabled = false,
   autoFocus = false,
   size = "regular",
   onSubmit,
   onStop,
+  extra,
 }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   const [notice, setNotice] = useState("")
   const large = size === "large"
+  // Set once the text wraps past one line; then it takes the whole width and the buttons go below.
+  const [wrapped, setWrapped] = useState(false)
+  const stacked = large || (wrapped && draft.text !== "")
   const maxHeight = large ? 280 : 200
   const full = draft.images.length >= IMAGE_LIMITS.count
 
@@ -45,7 +54,13 @@ export function Composer({
     textarea.style.height = `${Math.min(textarea.scrollHeight, maxHeight)}px`
   }, [draft.text, maxHeight])
 
+  // A disabled textarea can't take focus, so autoFocus waits for it to be enabled.
+  useLayoutEffect(() => {
+    if (autoFocus && !disabled) ref.current?.focus()
+  }, [autoFocus, disabled])
+
   const attach = async (files: File[]) => {
+    if (disabled) return
     const room = IMAGE_LIMITS.count - draft.images.length
     const picked = files.filter((file) => file.type.startsWith("image/"))
 
@@ -66,7 +81,7 @@ export function Composer({
   const submit = () => {
     const text = draft.text.trim()
 
-    if (text === "" && draft.images.length === 0) return
+    if (disabled || (text === "" && draft.images.length === 0)) return
     onSubmit({ text, images: draft.images })
     onChange(EMPTY_DRAFT)
     setNotice("")
@@ -95,7 +110,7 @@ export function Composer({
           event.preventDefault()
           void attach([...event.dataTransfer.files])
         }}
-        className={`flex flex-col border border-input bg-surface transition-colors focus-within:border-foreground ${
+        className={`flex flex-col border border-input bg-surface transition-[border-color,opacity] focus-within:border-foreground ${disabled ? "opacity-60" : ""} ${
           large ? "rounded-[2rem] p-2" : "rounded-[1.75rem] p-1.5"
         }`}
       >
@@ -117,7 +132,16 @@ export function Composer({
             ))}
           </ul>
         )}
-        <div className="flex items-end gap-1.5">
+        {/* One grid either way, so the textarea never moves in the DOM and keeps its focus. A
+            disabled fieldset turns off every control in it, the picker in `extra` included. */}
+        <fieldset
+          disabled={disabled}
+          className="m-0 grid min-w-0 items-end gap-x-1.5 border-0 p-0"
+          style={{
+            gridTemplateColumns: "auto 1fr auto auto",
+            gridTemplateAreas: stacked ? '"text text text text" "image . extra send"' : '"image text extra send"',
+          }}
+        >
           <input
             ref={picker}
             type="file"
@@ -135,6 +159,7 @@ export function Composer({
             title={full ? `Up to ${IMAGE_LIMITS.count} images` : "Add images: to follow, or to use in the app"}
             disabled={full}
             onClick={() => picker.current?.click()}
+            style={{ gridArea: "image" }}
             className={`${iconButtonClass()} text-muted disabled:opacity-40`}
           >
             <ImagePlus className="size-5" />
@@ -145,7 +170,17 @@ export function Composer({
             rows={large ? 3 : 1}
             autoFocus={autoFocus}
             placeholder={placeholder}
-            onChange={(event) => onChange({ ...draft, text: event.target.value })}
+            onChange={(event) => {
+              const textarea = event.target
+
+              if (!stacked) {
+                textarea.style.height = "auto"
+                setWrapped(textarea.scrollHeight > textarea.clientHeight + 4 || textarea.value.includes("\n"))
+              }
+
+              onChange({ ...draft, text: textarea.value })
+            }}
+            style={{ gridArea: "text" }}
             onKeyDown={onKeyDown}
             onPaste={(event) => {
               const files = [...event.clipboardData.files]
@@ -154,12 +189,14 @@ export function Composer({
               event.preventDefault()
               void attach(files)
             }}
-            className={`block min-w-0 flex-1 resize-none bg-transparent outline-none placeholder:text-subtle ${
-              large ? "min-h-[96px] px-1 py-2 text-lg leading-7" : "min-h-10 px-1 py-2 text-[16px] leading-6"
+            className={`block min-w-0 resize-none bg-transparent outline-none placeholder:text-subtle disabled:cursor-not-allowed ${stacked ? "px-3" : "px-1"} ${
+              large ? "min-h-[96px] py-2 text-lg leading-7" : "min-h-10 py-2 text-[16px] leading-6"
             }`}
           />
+          {extra !== undefined && <div style={{ gridArea: "extra" }}>{extra}</div>}
           <button
             type="submit"
+            style={{ gridArea: "send" }}
             aria-label={busy ? "Stop" : "Send"}
             title={busy ? "Stop" : "Send"}
             disabled={!busy && !canSend}
@@ -167,7 +204,7 @@ export function Composer({
           >
             {busy ? <Square className="size-3.5 fill-current" /> : <ArrowUp className="size-5" strokeWidth={2.4} />}
           </button>
-        </div>
+        </fieldset>
       </form>
       {notice !== "" && <p className="px-4 pt-2 text-sm text-muted">{notice}</p>}
     </div>

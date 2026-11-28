@@ -20,23 +20,30 @@ export const sites = (env: Env) => {
 
 const siteObject = (env: Env, address: string) => env.SITES.get(env.SITES.idFromName(address))
 
-/** A published app's own host serves that app and nothing else: undefined for any other request. */
-export async function serveSite(request: Request, env: Env): Promise<Response | undefined> {
+const addressOf = (request: Request, env: Env) => {
   const pattern = sites(env)
-  const address = pattern === undefined ? undefined : siteAddress(new URL(request.url), pattern)
 
-  if (address === undefined) return undefined
-  const project = await siteObject(env, address).project()
+  return pattern === undefined ? undefined : siteAddress(new URL(request.url), pattern)
+}
 
-  return project === undefined
-    ? new Response("Nothing is published here.", { status: 404 })
+/**
+ * A published app's own host serves that app and nothing else: undefined for any other request.
+ * A host where nothing is published is left to Stitch, which can live beside its apps
+ * ("stitch.example.com" beside "https://*.example.com").
+ */
+export async function serveSite(request: Request, env: Env): Promise<Response | undefined> {
+  const address = addressOf(request, env)
+  const project = address === undefined ? undefined : await siteObject(env, address).project()
+
+  return project === undefined || address === undefined
+    ? undefined
     : await env.PROJECT.get(env.PROJECT.idFromString(project)).site(request, address)
 }
 
 const publishRequests = compile(obj({ address: str() }))
 
 /** Answers paths.publish; a refusal says why, as text. */
-export async function publishRoute(request: Request, project: DurableObjectStub<ProjectDO>): Promise<Response> {
+export async function publishRoute(request: Request, env: Env, project: DurableObjectStub<ProjectDO>): Promise<Response> {
   if (request.method === "DELETE") {
     await project.unpublish()
 
@@ -47,6 +54,8 @@ export async function publishRoute(request: Request, project: DurableObjectStub<
   const body: unknown = await request.json().catch(() => undefined)
 
   if (!publishRequests.check(body)) return new Response("Send { address }", { status: 400 })
+
+  if (body.address === addressOf(request, env)) return new Response("That's Stitch's own address.", { status: 409 })
   const result = await project.publish(body.address)
 
   return result.ok ? new Response(null, { status: 204 }) : new Response(result.error, { status: 409 })

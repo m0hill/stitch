@@ -42,7 +42,7 @@ type Props = { state: ChatGptState; onSignIn: () => void; onFinish: (address: st
 export function ConnectChatGpt({ state, onSignIn, onFinish }: Props) {
   const [address, setAddress] = useState("")
   const [working, setWorking] = useState(false)
-  const url = state.signIn?.error === undefined ? state.signIn?.url : undefined
+  const url = state.signIn?.url
 
   return (
     <div className="mb-8 max-w-2xl rounded-2xl border border-border bg-surface p-5">
@@ -75,11 +75,12 @@ export function ConnectChatGpt({ state, onSignIn, onFinish }: Props) {
             <li>It ends on a page that won't load. That's expected: copy that page's address from the address bar.</li>
             <li>Paste it here.</li>
           </ol>
+          {state.signIn?.error !== undefined && <p className="mt-3 text-sm text-danger">{state.signIn.error}</p>}
           <div className="mt-4 flex flex-wrap gap-2">
             <input
               value={address}
               onChange={(event) => setAddress(event.target.value)}
-              placeholder="http://127.0.0.1:1455/auth/callback?…"
+              placeholder="http://localhost:1455/auth/callback?code=…"
               aria-label="The address the sign-in ended on"
               spellCheck={false}
               className="min-w-0 flex-1 rounded-xl border border-line bg-background px-3 py-2 text-sm outline-none focus:border-foreground"

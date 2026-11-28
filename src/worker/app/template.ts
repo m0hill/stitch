@@ -1,11 +1,32 @@
-import { themeHead, type Theme } from "../direction"
 import { DATABASE_TYPE } from "./database"
 import { APP_LAYOUT } from "./layout"
 
-// What every app starts as: a React page, styled with Tailwind in the theme dealt to it, and a
-// small Hono server. src/lib holds what the checker's rules (no useState, no effects) point the
-// agent to.
-export const appTemplate = (theme: Theme) => ({
+// The page's theme until the builder gives the app its own: plain on purpose, with the names the
+// design skill and the look checks use.
+const PLACEHOLDER_THEME = `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" />
+    <style type="text/tailwindcss">
+      @theme {
+        --color-paper: #fafafa;
+        --color-surface: #ffffff;
+        --color-ink: #171717;
+        --color-muted: #595959;
+        --color-accent: #171717;
+        --color-on-accent: #ffffff;
+        --font-display: "Inter", sans-serif;
+        --font-sans: "Inter", sans-serif;
+      }
+
+      @layer base {
+        body {
+          background: var(--color-paper);
+          color: var(--color-ink);
+        }
+      }
+    </style>`
+
+// What every app starts as: a React page styled with Tailwind, and a small Hono server. src/lib
+// holds what the checker's rules (no useState, no effects) point the agent to.
+export const appTemplate = () => ({
   "package.json": `${JSON.stringify(
     {
       private: true,
@@ -24,7 +45,7 @@ export const appTemplate = (theme: Theme) => ({
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>My app</title>
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.16"></script>
-    ${themeHead(theme)}
+    ${PLACEHOLDER_THEME}
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>

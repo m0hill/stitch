@@ -39,7 +39,7 @@ export async function gate(request: Request, env: Env): Promise<Response | undef
     const route = parseRoute(url)
 
     // Pages go to the login page; API calls get a refusal their caller can act on.
-    return (route !== undefined && route.kind !== "preview") || url.pathname === paths.chatgpt
+    return (route !== undefined && route.kind !== "preview") || url.pathname === paths.chatgpt || url.pathname === paths.models
       ? new Response("Sign in first", { status: 401 })
       : Response.redirect(`${url.origin}${PATH}?next=${encodeURIComponent(url.pathname + url.search)}`, 302)
   }
@@ -94,6 +94,27 @@ const safeNext = (next: string) => (next.startsWith("/") && !next.startsWith("//
 
 const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
 
+// The wordmark's letters, as the app sets them (Logo.tsx): weight, roundness, ink hue and chroma.
+const LETTERS = [
+  [900, 100, 354, 0.19],
+  [250, 0, 96, 0.17],
+  [700, 60, 50, 0.17],
+  [380, 100, 145, 0.18],
+  [820, 0, 96, 0.17],
+  [500, 30, 354, 0.19],
+] as const
+
+const wordmark = "stitch"
+  .split("")
+  .map((letter, index) => {
+    const [weight, rond, hue, chroma] = LETTERS[index] ?? LETTERS[0]
+
+    return `<span style="font-weight:${weight};font-variation-settings:'ROND' ${rond};color:oklch(52% ${chroma} ${hue})">${letter}</span>`
+  })
+  .join("")
+
+// The picture is public/art/fields.png, drawn in code (art/fields.py): pixel art in flat inks, so
+// it's shown at a whole number of screen pixels per pixel, never smoothed.
 function loginPage(next: string, wrong = false): Response {
   return new Response(
     `<!doctype html>
@@ -102,23 +123,47 @@ function loginPage(next: string, wrong = false): Response {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in · Stitch</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/art/fields.png" as="image">
 <style>
-  :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
-  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; background: Canvas; color: CanvasText; }
-  form { width: min(22rem, calc(100vw - 2rem)); display: grid; gap: 0.75rem; }
-  h1 { margin: 0 0 0.5rem; font-size: 1.75rem; letter-spacing: -0.02em; }
-  input, button { font: inherit; padding: 0.7rem 0.9rem; border-radius: 0.9rem; }
-  input { border: 1px solid GrayText; background: Canvas; color: CanvasText; }
-  button { border: 0; background: CanvasText; color: Canvas; font-weight: 600; cursor: pointer; }
-  p { margin: 0; color: #d33; }
+  @font-face { font-family: Allo; src: url("/fonts/AlloVariable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+  :root { color-scheme: light; font: 16px/1.5 Allo, system-ui, sans-serif; --paper: #fafaf4; --ink: #181818; }
+  body {
+    margin: 0; min-height: 100dvh; display: grid; grid-template-rows: 1fr auto; color: var(--ink);
+    background: #68db70 url("/art/fields.png") center 58% / 1280px 800px no-repeat;
+    image-rendering: pixelated;
+  }
+  /* The least zoom that still fills the screen, in half steps: whole device pixels on 2x screens. */
+  @media (min-width: 1281px), (min-height: 801px) { body { background-size: 1920px 1200px; } }
+  @media (min-width: 1921px), (min-height: 1201px) { body { background-size: 2560px 1600px; } }
+  @media (min-width: 2561px), (min-height: 1601px) { body { background-size: 3200px 2000px; } }
+  @media (min-width: 3201px), (min-height: 2001px) { body { background-size: 3840px 2400px; } }
+  main { display: grid; place-items: center; padding: 1.5rem 1rem; }
+  form {
+    width: min(21rem, 100%); display: grid; gap: 0.75rem; padding: 1.5rem;
+    background: var(--paper); border: 2px solid var(--ink); border-radius: 1.25rem; box-shadow: 6px 6px 0 var(--ink);
+  }
+  h1 { margin: 0 0 0.25rem; font-size: 2.5rem; line-height: 1; letter-spacing: -0.03em; font-weight: 400; }
+  input, button { font: inherit; padding: 0.7rem 0.9rem; border-radius: 0.8rem; }
+  input { border: 2px solid var(--ink); background: #fff; color: var(--ink); outline: none; }
+  input:focus { box-shadow: 0 0 0 3px oklch(74% 0.19 354); }
+  button { border: 2px solid var(--ink); background: var(--ink); color: var(--paper); font-weight: 650; cursor: pointer; }
+  button:active { transform: translateY(1px); }
+  p { margin: 0; color: oklch(52% 0.19 25); font-weight: 550; }
+  footer {
+    display: flex; justify-content: space-between; gap: 1rem; padding: 0.35rem 1rem; background: var(--paper);
+    border-top: 2px solid var(--ink); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+  }
 </style>
-<form method="post" action="${PATH}">
-  <h1>Stitch</h1>
-  <input type="hidden" name="next" value="${escape(next)}">
-  <input type="password" name="password" placeholder="Password" aria-label="Password" autocomplete="current-password" autofocus required>
-  ${wrong ? "<p>That password isn't right.</p>" : ""}
-  <button>Sign in</button>
-</form>
+<main>
+  <form method="post" action="${PATH}">
+    <h1 aria-label="Stitch">${wordmark}</h1>
+    <input type="hidden" name="next" value="${escape(next)}">
+    <input type="password" name="password" placeholder="Password" aria-label="Password" autocomplete="current-password" autofocus required>
+    ${wrong ? "<p>That password isn't right.</p>" : ""}
+    <button>Sign in</button>
+  </form>
+</main>
+<footer aria-hidden="true"><span>I</span><span>Quilts are not grids</span><span>✂</span></footer>
 </html>`,
     { status: wrong ? 401 : 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
   )

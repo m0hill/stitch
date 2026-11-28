@@ -2,8 +2,9 @@ import { Markdown } from "@pierre/words/react"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { ChevronRight } from "lucide-react"
 import { INKS, inkStyle } from "../lib/voice"
-import { paths, type ChatItem, type ChatState, type Step } from "../protocol"
+import { paths, type ChatItem, type ChatState, type Settings, type Step } from "../protocol"
 import { Composer, EMPTY_DRAFT, type Draft } from "./Composer"
+import { ModelPicker } from "./ModelPicker"
 import { buttonClass } from "./ui"
 
 // The builder's steps in words: `doing` names the file it's on, `done` the files it was on (labels
@@ -166,13 +167,17 @@ function Attached({ projectId, entry, count }: { projectId: string; entry: numbe
 type Props = {
   projectId: string
   chat: ChatState
+  settings: Settings | undefined
+  onSettings: (settings: Settings) => void
   connected: boolean
+  /** False once ChatGPT is known to be disconnected: nothing can be asked for until it's back. */
+  ready: boolean
   onPrompt: (draft: Draft) => void
   onStop: () => void
   onContinue: () => void
 }
 
-export function Chat({ projectId, chat, connected, onPrompt, onStop, onContinue }: Props) {
+export function Chat({ projectId, chat, settings, onSettings, connected, ready, onPrompt, onStop, onContinue }: Props) {
   const scroller = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   const [draft, setDraft] = useState(EMPTY_DRAFT)
@@ -250,6 +255,7 @@ export function Chat({ projectId, chat, connected, onPrompt, onStop, onContinue 
                   <button
                     key={suggestion}
                     type="button"
+                    disabled={!ready}
                     onClick={() => onPrompt({ text: suggestion, images: [] })}
                     className={`${buttonClass("outline")} rounded-full font-medium`}
                   >
@@ -267,10 +273,12 @@ export function Chat({ projectId, chat, connected, onPrompt, onStop, onContinue 
           <Composer
             draft={draft}
             onChange={setDraft}
-            placeholder={chat.busy ? "Add a note while it works…" : "Ask for a change…"}
+            placeholder={!ready ? "Connect ChatGPT on the home page to keep building." : chat.busy ? "Add a note while it works…" : "Ask for a change…"}
             busy={chat.busy}
+            disabled={!ready}
             onSubmit={onPrompt}
             onStop={onStop}
+            extra={<ModelPicker settings={settings} onChange={onSettings} />}
           />
         </div>
       </div>

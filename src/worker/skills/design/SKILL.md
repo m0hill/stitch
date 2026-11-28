@@ -2,7 +2,7 @@
 description: Design and build polished websites and web apps tailored to the brief: layout, color, typography, imagery and motion. Load before building an app or changing how it looks.
 ---
 
-<!-- Adapted from Google's gemini-frontend-design skill (github.com/google-gemini/demolab, Apache-2.0): this app's theme comes ready-made, and there is no image tool or browser. -->
+<!-- Adapted from Google's gemini-frontend-design skill (github.com/google-gemini/demolab, Apache-2.0): the theme lives in index.html, and there is no image tool or browser. -->
 
 # Frontend Design
 
@@ -23,11 +23,10 @@ finishing.
     -   When the aesthetic is open, draw palette, contrast, and layout rhythm
         from the **subject's real materials, environment, and audience** rather
         than generic category reflexes.
-    -   **Tools come themed**: this app's colors and fonts were dealt at random
-        and written into `index.html` as Tailwind `@theme` variables (see the
-        direction section). A tool builds with them. A page meant to win
-        someone over (shop, event, landing page, portfolio) replaces them with
-        a palette and fonts drawn from its subject, under the same names.
+    -   **Replace the placeholder theme**: `index.html` starts with plain
+        colors and fonts as Tailwind `@theme` variables. Every app replaces
+        them with a palette and 2 fonts drawn from its subject, under the same
+        names. A tool people come back to can be calm, but never generic.
 -   **Navigation & purposeful color**:
     -   Keep desktop navigation on a single compact line, giving the **brand
         title, masthead, or wordmark** noticeably stronger visual presence

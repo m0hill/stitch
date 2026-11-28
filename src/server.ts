@@ -1,6 +1,7 @@
 import handler from "@tanstack/react-start/server-entry"
 import { chatgptRoute } from "./worker/auth"
 import { gate } from "./worker/login"
+import { modelsRoute } from "./worker/models"
 import { publishRoute, serveSite } from "./worker/publish"
 import { parseRoute, paths } from "./protocol"
 
@@ -24,6 +25,8 @@ export default {
 
     if (url.pathname === paths.chatgpt) return await chatgptRoute(request, env)
 
+    if (url.pathname === paths.models) return modelsRoute(env)
+
     const route = parseRoute(url)
 
     if (route === undefined) return await handler.fetch(request)
@@ -41,7 +44,7 @@ export default {
       case "files":
         return Response.json(await project.files())
       case "publish":
-        return await publishRoute(request, project)
+        return await publishRoute(request, env, project)
       case "file":
         return await project.file(route.path)
       case "image":

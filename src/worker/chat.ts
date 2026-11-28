@@ -43,7 +43,7 @@ const said = (content: Content) => (Array.isArray(content) ? textOf(content.slic
 export const imagesOf = (content: Content): ImageContent[] =>
   Array.isArray(content) ? content.filter((part) => part.type === "image") : []
 
-const viewDoc = <T extends JsonObject>(view: ConversationView, token: ConversationDocToken<T>): T | undefined =>
+export const viewDoc = <T extends JsonObject>(view: ConversationView, token: ConversationDocToken<T>): T | undefined =>
   // SAFETY: a view's docs are keyed by kind, and pi-durable keeps each document under its token's kind.
   view.docs[token.definition.kind] as T | undefined
 

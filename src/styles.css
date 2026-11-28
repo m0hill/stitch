@@ -268,6 +268,102 @@
     margin-block: 0.6em;
   }
 
+  /*
+   * The thinking slider: a thick track filled with the ink up to the knob (`--fill`), and a knob
+   * that swells while held. At the top (`data-max`) the fill shimmers and the knob glows. It reads
+   * `--ink` itself: `--color-ink` resolves where it's defined, at the root, not on the panel.
+   */
+  .thinking-slider {
+    display: block;
+    width: 100%;
+    height: 22px;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+    touch-action: none;
+  }
+
+  .thinking-slider::-webkit-slider-runnable-track {
+    height: 10px;
+    border-radius: 999px;
+    background: linear-gradient(
+        90deg,
+        oklch(from var(--ink) calc(l + 0.08) c h),
+        var(--ink) var(--fill),
+        var(--color-line) var(--fill)
+      );
+    background-size: 100% 100%;
+  }
+
+  .thinking-slider::-moz-range-track {
+    height: 10px;
+    border-radius: 999px;
+    background: var(--color-line);
+  }
+
+  .thinking-slider::-moz-range-progress {
+    height: 10px;
+    border-radius: 999px;
+    background: var(--ink);
+  }
+
+  .thinking-slider::-webkit-slider-thumb {
+    appearance: none;
+    width: 22px;
+    height: 22px;
+    margin-top: -6px;
+    border-radius: 999px;
+    background: var(--color-surface);
+    border: 3px solid var(--ink);
+    box-shadow: 0 1px 3px oklch(0% 0 0 / 0.25);
+    transition:
+      transform 150ms ease,
+      box-shadow 300ms ease;
+  }
+
+  .thinking-slider::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: var(--color-surface);
+    border: 3px solid var(--ink);
+    box-shadow: 0 1px 3px oklch(0% 0 0 / 0.25);
+  }
+
+  .thinking-slider:active::-webkit-slider-thumb {
+    transform: scale(1.18);
+  }
+
+  .thinking-slider:focus-visible {
+    outline: none;
+  }
+
+  .thinking-slider:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 4px oklch(from var(--ink) l c h / 0.35);
+  }
+
+  .thinking-slider[data-max]::-webkit-slider-runnable-track {
+    background: linear-gradient(
+      90deg,
+      var(--ink) 0%,
+      oklch(from var(--ink) calc(l + 0.12) calc(c * 0.6) h) 50%,
+      var(--ink) 100%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 1.8s linear infinite;
+  }
+
+  .thinking-slider[data-max]::-webkit-slider-thumb {
+    background: var(--ink);
+    border-color: var(--color-surface);
+    animation: glow 1.8s ease-in-out infinite;
+  }
+
+  .thinking-slider[data-max]::-moz-range-thumb {
+    background: var(--ink);
+    border-color: var(--color-surface);
+  }
+
   .scrollbar-thin {
     scrollbar-width: thin;
     scrollbar-color: var(--color-line) transparent;
@@ -276,7 +372,9 @@
   @media (prefers-reduced-motion: reduce) {
     .inflate,
     .writing-dots::after,
-    .loading-bar {
+    .loading-bar,
+    .thinking-slider[data-max]::-webkit-slider-runnable-track,
+    .thinking-slider[data-max]::-webkit-slider-thumb {
       animation: none;
     }
   }
@@ -297,6 +395,25 @@
   }
   30% {
     opacity: 1;
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+@keyframes glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 oklch(from var(--ink) l c h / 0.6);
+  }
+  50% {
+    box-shadow: 0 0 0 7px oklch(from var(--ink) l c h / 0);
   }
 }
 
