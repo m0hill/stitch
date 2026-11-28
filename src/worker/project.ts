@@ -75,14 +75,6 @@ export class ProjectDO extends DurableObject<Env> {
     this.#builder = this.#fs.then((fs) => AppBuilder.open(fs, db, "preview"))
     this.#published = this.#fs.then((fs) => Published.open(id, db, fs, env))
     this.#title = ProjectTitle.open(db)
-
-    // Woken with browsers still attached (after an eviction): they need the chat again.
-    if (ctx.getWebSockets().length > 0) {
-      void this.#watchChat().then(
-        () => this.#send(this.ctx.getWebSockets()),
-        () => this.#closeSockets(),
-      )
-    }
   }
 
   #open(): Promise<Agent> {
@@ -145,6 +137,7 @@ export class ProjectDO extends DurableObject<Env> {
   // changes and a call that started nothing changes nothing.
   async #work(action: (agent: Agent) => Promise<void>): Promise<void> {
     const agent = await this.#open()
+    this.#follow()
     await this.#arm({ ...agent.harness.wake(), active: true })
 
     try {
@@ -275,7 +268,7 @@ export class ProjectDO extends DurableObject<Env> {
 
   // For what changes outside the conversation, which the watch doesn't see.
   #update(change: Partial<ServerMessage>): void {
-    if (this.#last === undefined) return
+    if (this.#last === undefined) return this.#follow()
     this.#last = { ...this.#last, ...change }
     this.#send(this.ctx.getWebSockets())
   }
@@ -347,6 +340,16 @@ export class ProjectDO extends DurableObject<Env> {
     const watching = this.#watching
     this.#watching = undefined
     await (await watching).stop()
+  }
+
+  // A project woken with browsers still attached (after sleeping) catches them up only once it has
+  // something to tell them, rather than opening the agent for every request from the app.
+  #follow(): void {
+    if (this.#watching !== undefined || this.ctx.getWebSockets().length === 0) return
+    void this.#watchChat().then(
+      () => this.#send(this.ctx.getWebSockets()),
+      () => this.#closeSockets(),
+    )
   }
 
   #watchChat(): Promise<ConversationWatch> {

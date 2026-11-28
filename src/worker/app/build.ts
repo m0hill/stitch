@@ -1,4 +1,5 @@
 import {
+  buildAssetManifest,
   createApp,
   createMemoryStorage,
   InMemoryFileSystem,
@@ -15,7 +16,7 @@ export type Build =
   | {
       ok: true
       version: string
-      app: CreateAppResult
+      app: Bundle
       assets: AssetStorage
       /** Every text file it was made from by path (the page and stylesheets too), installed packages under node_modules/. */
       sources: ReadonlyMap<string, string>
@@ -28,6 +29,12 @@ export type AppSource = {
   version(): Promise<string>
   appContents(): Promise<{ path: string; data: Uint8Array<ArrayBuffer> }[]>
 }
+
+/** What the preview serves from a build. */
+type Bundle = Pick<CreateAppResult, "mainModule" | "modules" | "assets" | "assetManifest" | "assetConfig">
+
+// A build's parts as rows: modules are text, an object (JSON) or bytes; assets text or bytes.
+type BundleRow = { kind: "main" | "config" | "module" | "module-object" | "module-data" | "asset"; name: string; text: string | null; data: ArrayBuffer | null }
 
 const decoder = new TextDecoder()
 
@@ -53,6 +60,12 @@ export class AppBuilder {
       "CREATE TABLE IF NOT EXISTS app_packages (manifest TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (manifest, path))",
     )
     await db.exec("CREATE TABLE IF NOT EXISTS package_users (owner TEXT PRIMARY KEY, manifest TEXT NOT NULL)")
+    // Each builder's latest build. Bundling takes over a second of CPU and leaves the bundler's
+    // memory behind, enough to get the project reset (dropping its browsers' connections), so a
+    // woken project serves what it built before.
+    await db.exec(
+      "CREATE TABLE IF NOT EXISTS app_builds (owner TEXT NOT NULL, version TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, text TEXT, data BLOB, PRIMARY KEY (owner, kind, name))",
+    )
 
     return new AppBuilder(source, db, owner)
   }
@@ -98,19 +111,81 @@ export class AppBuilder {
 
       checkImports(files)
 
-      const app = await createApp({
-        files,
-        server: APP_LAYOUT.server,
-        client: APP_LAYOUT.client,
-        jsx: "automatic",
-        jsxImportSource: "react",
-        assets,
-      })
+      const app = (await this.#stored(version)) ?? (await this.#bundle(version, files, assets))
 
       return { ok: true, version, app, assets: createMemoryStorage(app.assets), sources }
     } catch (error) {
       return { ok: false, error: (error instanceof Error ? error.message : String(error)).slice(0, MAX_ERROR) }
     }
+  }
+
+  async #bundle(version: string, files: InMemoryFileSystem, assets: Record<string, string | ArrayBuffer>): Promise<Bundle> {
+    const app = await createApp({
+      files,
+      server: APP_LAYOUT.server,
+      client: APP_LAYOUT.client,
+      jsx: "automatic",
+      jsxImportSource: "react",
+      assets,
+    })
+
+    const rows: BundleRow[] = [
+      { kind: "main", name: "", text: app.mainModule, data: null },
+      { kind: "config", name: "", text: JSON.stringify(app.assetConfig ?? null), data: null },
+      ...Object.entries(app.modules).map(([name, module]): BundleRow =>
+        !(module instanceof Object)
+          ? { kind: "module", name, text: module, data: null }
+          : module.data === undefined
+            ? { kind: "module-object", name, text: JSON.stringify(module), data: null }
+            : { kind: "module-data", name, text: null, data: module.data },
+      ),
+      ...Object.entries(app.assets).map(([name, asset]): BundleRow =>
+        asset instanceof ArrayBuffer ? { kind: "asset", name, text: null, data: asset } : { kind: "asset", name, text: asset, data: null },
+      ),
+    ]
+
+    await this.#db.transaction(async (tx) => {
+      await tx.run("DELETE FROM app_builds WHERE owner = ?", this.#owner)
+
+      for (const row of rows) {
+        await tx.run(
+          "INSERT INTO app_builds (owner, version, kind, name, text, data) VALUES (?, ?, ?, ?, ?, ?)",
+          this.#owner,
+          version,
+          row.kind,
+          row.name,
+          row.text,
+          row.data === null ? null : new Uint8Array(row.data),
+        )
+      }
+    })
+
+    return app
+  }
+
+  async #stored(version: string): Promise<Bundle | undefined> {
+    const rows = await this.#db.all<BundleRow>(
+      "SELECT kind, name, text, data FROM app_builds WHERE owner = ? AND version = ?",
+      this.#owner,
+      version,
+    )
+
+    const main = rows.find((row) => row.kind === "main")?.text
+
+    if (main === undefined || main === null) return undefined
+    const modules: Bundle["modules"] = {}
+    const assets: Bundle["assets"] = {}
+    let config: Bundle["assetConfig"]
+
+    for (const { kind, name, text, data } of rows) {
+      if (kind === "config") config = JSON.parse(text ?? "null") ?? undefined
+      else if (kind === "module") modules[name] = text ?? ""
+      else if (kind === "module-object") modules[name] = JSON.parse(text ?? "{}")
+      else if (kind === "module-data") modules[name] = { data: data ?? new ArrayBuffer(0) }
+      else if (kind === "asset") assets[name] = text ?? data ?? ""
+    }
+
+    return { mainModule: main, modules, assets, assetManifest: await buildAssetManifest(assets), assetConfig: config }
   }
 
   #packages(manifest: string): Promise<Map<string, string>> {
