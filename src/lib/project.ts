@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { arr, compile, nullable, obj, str } from "@earendil-works/pi-schema"
-import { newProjectId, parseServerMessage, paths, type AppFileText, type Attachment, type ClientMessage, type ServerMessage, type Settings } from "../protocol"
+import { newProjectId, parseServerMessage, paths, PROJECT_ID, type AppFileText, type Attachment, type ClientMessage, type ServerMessage, type Settings } from "../protocol"
 
 type ProjectState = Omit<ServerMessage, "settings"> & { settings: Settings | undefined; connected: boolean }
 
@@ -27,6 +27,44 @@ export function startProject(text: string, images: Attachment[], settings: Setti
   return id
 }
 
+/** What the early socket script leaves for useProject: the socket, and the newest state it brought. */
+type EarlySocket = { id: string; ws: WebSocket; last: string | undefined }
+
+declare global {
+  interface Window {
+    stitchEarlySocket?: EarlySocket
+  }
+}
+
+// Opening a project's socket takes a new connection (a few round trips) and Stitch's code loads
+// first, so the page would wait for both one after the other. This runs in the page's head instead:
+// the builder page opens its socket at once and keeps each state that arrives (every message is the
+// whole state) until useProject takes the socket over. Self-contained: it runs as its own text.
+function openEarlySocket(page: string, socketPath: string) {
+  const id = new RegExp(page).exec(location.pathname)?.[1]
+
+  if (id === undefined) return
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${socketPath.replace("{id}", id)}`)
+  const early: EarlySocket = { id, ws, last: undefined }
+  ws.addEventListener("message", (event: MessageEvent<string>) => {
+    early.last = event.data
+  })
+  window.stitchEarlySocket = early
+}
+
+// The builder page's path (routes/project.$id.tsx) with the project id captured.
+const BUILDER_PAGE = `^/project/(${PROJECT_ID.source.slice(1, -1)})$`
+
+export const EARLY_SOCKET_SCRIPT = `(${openEarlySocket.toString()})(${JSON.stringify(BUILDER_PAGE)}, ${JSON.stringify(paths.socket("{id}"))})`
+
+// The early socket for project `id`, once: later connections open their own.
+function takeEarlySocket(id: string): EarlySocket | undefined {
+  const early = window.stitchEarlySocket
+  window.stitchEarlySocket = undefined
+
+  return early?.id === id && early.ws.readyState <= WebSocket.OPEN ? early : undefined
+}
+
 export function useProject(id: string) {
   const [state, setState] = useState<ProjectState>(INITIAL)
   const socket = useRef<WebSocket | null>(null)
@@ -44,25 +82,33 @@ export function useProject(id: string) {
     let attempt = 0
     let timer: ReturnType<typeof setTimeout> | undefined
 
+    const receive = (data: string) => {
+      const message = parseServerMessage(data)
+
+      // Our own server: anything else is a bug, or a page older than the server.
+      if (message === undefined) throw new Error(`Unexpected message from the project: ${data.slice(0, 200)}`)
+      setState({ connected: true, ...message })
+    }
+
     const connect = () => {
+      const early = takeEarlySocket(id)
       const scheme = location.protocol === "https:" ? "wss" : "ws"
-      const ws = new WebSocket(`${scheme}://${location.host}${paths.socket(id)}`)
+      const ws = early?.ws ?? new WebSocket(`${scheme}://${location.host}${paths.socket(id)}`)
       socket.current = ws
 
-      ws.onopen = () => {
+      const opened = () => {
         attempt = 0
         setState((current) => ({ ...current, connected: true }))
 
         for (const message of queue.current.splice(0)) ws.send(message)
       }
 
-      ws.onmessage = (event: MessageEvent<string>) => {
-        const message = parseServerMessage(event.data)
+      ws.onopen = opened
+      ws.onmessage = (event: MessageEvent<string>) => receive(event.data)
 
-        // Our own server: anything else is a bug, or a page older than the server.
-        if (message === undefined) throw new Error(`Unexpected message from the project: ${event.data.slice(0, 200)}`)
-        setState({ connected: true, ...message })
-      }
+      if (ws.readyState === WebSocket.OPEN) opened()
+
+      if (early?.last !== undefined) receive(early.last)
 
       ws.onclose = () => {
         if (closed) return

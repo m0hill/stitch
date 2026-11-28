@@ -4,7 +4,7 @@ import { arr, bool, compile, lit, num, obj, oneOf, opt, str, union, type Static,
 // What the browser and the Worker share: URLs, the messages over a project's WebSocket, and the
 // formats both sides read (addresses, images, the ChatGPT login's state).
 
-const PROJECT_ID = /^[0-9a-f]{20}$/
+export const PROJECT_ID = /^[0-9a-f]{20}$/
 
 export function newProjectId(): string {
   // Not crypto.randomUUID: it only exists on https and localhost, and this is also opened over

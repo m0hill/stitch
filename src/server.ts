@@ -1,7 +1,7 @@
 import handler from "@tanstack/react-start/server-entry"
 import { chatgptRoute } from "./worker/auth"
 import { library } from "./worker/library"
-import { gate } from "./worker/login"
+import { gate, isSignedIn } from "./worker/login"
 import { modelsRoute } from "./worker/models"
 import { publishRoute, serveSite } from "./worker/publish"
 import { parseRoute, paths } from "./protocol"
@@ -31,11 +31,17 @@ export default {
 } satisfies ExportedHandler<Env>
 
 async function respond(request: Request, env: Env, timing: Timing): Promise<Response> {
-  const site = await serveSite(request, env)
-  timing.step("site")
+  // Only a request without Stitch's session can be a published app's visitor (isSignedIn).
+  const signed = await isSignedIn(request, env)
 
-  if (site !== undefined) return site
-  const blocked = await gate(request, env)
+  if (!signed) {
+    const site = await serveSite(request, env)
+    timing.step("site")
+
+    if (site !== undefined) return site
+  }
+
+  const blocked = await gate(request, env, signed)
   timing.step("gate")
 
   if (blocked !== undefined) return blocked

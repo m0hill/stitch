@@ -25,7 +25,7 @@ async function session(password: string): Promise<string> {
  * The answer to a request that isn't let through to Stitch, or undefined for one that is: the sign-in
  * page and form, a redirect to it, a refusal for the API, or a request from another origin.
  */
-export async function gate(request: Request, env: Env): Promise<Response | undefined> {
+export async function gate(request: Request, env: Env, signed: boolean): Promise<Response | undefined> {
   const url = new URL(request.url)
   const password = env.STITCH_PASSWORD ?? ""
 
@@ -35,7 +35,7 @@ export async function gate(request: Request, env: Env): Promise<Response | undef
     return request.method === "POST" ? await login(request, password) : loginPage(url.searchParams.get("next") ?? "/")
   }
 
-  if (!(await signedIn(request, password))) {
+  if (!signed) {
     // Pages go to the login page; API calls get a refusal their caller can act on.
     return url.pathname.startsWith("/api/")
       ? new Response("Sign in first", { status: 401 })
@@ -47,6 +47,16 @@ export async function gate(request: Request, env: Env): Promise<Response | undef
   const origin = request.headers.get("Origin")
 
   return origin === null || origin === url.origin ? undefined : new Response("Not from Stitch", { status: 403 })
+}
+
+/**
+ * Whether the request carries Stitch's session. The cookie has no Domain, so browsers send it only
+ * to Stitch's own host, where nothing can be published: a signed-in request is always for Stitch.
+ */
+export async function isSignedIn(request: Request, env: Env): Promise<boolean> {
+  const password = env.STITCH_PASSWORD ?? ""
+
+  return password !== "" && (await signedIn(request, password))
 }
 
 async function signedIn(request: Request, password: string): Promise<boolean> {
