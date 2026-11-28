@@ -34,6 +34,7 @@ import { appTemplate } from "./app/template"
 import { agentChange, catalogue, modelRef, settingsOf, STREAM } from "./models"
 import { ProjectTitle } from "./title"
 import { builderTools } from "./tools"
+import { location, Timing } from "./timing"
 import { APP_ROOT, SqliteFs } from "./vfs"
 
 const context = BACKGROUND_CONTEXT
@@ -222,7 +223,12 @@ export class ProjectDO extends DurableObject<Env> {
   }
 
   async preview(request: Request, path: string): Promise<Response> {
-    return await this.#serve(await this.#builder, request, path, "preview")
+    const timing = new Timing()
+    const response = await this.#serve(await this.#builder, request, path, "preview")
+    timing.step("project")
+    timing.note("project-at", await location())
+
+    return timing.apply(response)
   }
 
   /** MIGRATION: the copy published before sites kept their own build (SiteDO's #moveFrom). */
