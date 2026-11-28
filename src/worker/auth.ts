@@ -58,9 +58,10 @@ async function startSignIn(): Promise<Pending> {
   return { url: url.toString(), state, verifier, startedAt: Date.now() }
 }
 
-const tokens = compile(obj({ access_token: str(), refresh_token: str(), expires_in: num() }))
+// OpenAI's replies carry more than Stitch reads (an id token, the token type, other claims): open.
+const tokens = compile(obj({ access_token: str(), refresh_token: str(), expires_in: num() }, { open: true }))
 
-const accountClaims = compile(obj({ [ACCOUNT_CLAIM]: obj({ chatgpt_account_id: str() }) }))
+const accountClaims = compile(obj({ [ACCOUNT_CLAIM]: obj({ chatgpt_account_id: str() }, { open: true }) }, { open: true }))
 
 /** The ChatGPT account an access token is for, from its claims. */
 function accountOf(access: string): string {
@@ -99,7 +100,9 @@ async function finish(pending: Pending, address: string): Promise<Credential> {
 
   const reply: unknown = await response.json().catch(() => undefined)
 
-  if (!response.ok || !tokens.check(reply)) throw new Error(`OpenAI didn't accept the sign-in (${response.status}). Start again.`)
+  if (!response.ok) throw new Error(`OpenAI didn't accept the sign-in (${response.status}). Start again.`)
+
+  if (!tokens.check(reply)) throw new Error("OpenAI's reply was missing the login. Start again.")
 
   return {
     type: "oauth",
