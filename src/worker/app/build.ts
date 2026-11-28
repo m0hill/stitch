@@ -7,8 +7,7 @@ import {
   type CreateAppResult,
 } from "@cloudflare/worker-bundler"
 import type { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
-import { APP_ERROR } from "../../protocol"
-import type { SqliteFs } from "../vfs"
+import { APP_ERROR, imageType } from "../../protocol"
 import { APP_LAYOUT } from "./layout"
 
 // Turns the app's files (laid out as APP_LAYOUT) into what the preview serves.
@@ -18,10 +17,17 @@ export type Build =
       version: string
       app: CreateAppResult
       assets: AssetStorage
-      /** The sources it was built from, installed packages included. */
-      files: InMemoryFileSystem
+      /** Every text file it was made from by path (the page and stylesheets too), installed packages under node_modules/. */
+      sources: ReadonlyMap<string, string>
     }
   | { ok: false; error: string }
+
+/** The files an app is built from: the project's own (SqliteFs) or a published copy. */
+export type AppSource = {
+  /** Changes whenever any file does. */
+  version(): Promise<string>
+  appContents(): Promise<{ path: string; data: Uint8Array<ArrayBuffer> }[]>
+}
 
 const decoder = new TextDecoder()
 
@@ -29,29 +35,33 @@ const decoder = new TextDecoder()
 const installed = new Map<string, Promise<Map<string, string>>>()
 
 export class AppBuilder {
-  readonly #fs: SqliteFs
+  readonly #source: AppSource
   readonly #db: DurableObjectSqliteDatabase
+  readonly #owner: string
   #last: { version: string; build: Promise<Build> } | undefined
 
-  private constructor(fs: SqliteFs, db: DurableObjectSqliteDatabase) {
-    this.#fs = fs
+  private constructor(source: AppSource, db: DurableObjectSqliteDatabase, owner: string) {
+    this.#source = source
     this.#db = db
+    this.#owner = owner
   }
 
-  static async open(fs: SqliteFs, db: DurableObjectSqliteDatabase): Promise<AppBuilder> {
-    // The packages installed last, kept so a woken project needn't download them again.
+  /** `owner` names this builder among those sharing `db` (the preview, the published copy). */
+  static async open(source: AppSource, db: DurableObjectSqliteDatabase, owner: "preview" | "published"): Promise<AppBuilder> {
+    // The packages each builder uses, kept so a woken project needn't download them again.
     await db.exec(
       "CREATE TABLE IF NOT EXISTS app_packages (manifest TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (manifest, path))",
     )
+    await db.exec("CREATE TABLE IF NOT EXISTS package_users (owner TEXT PRIMARY KEY, manifest TEXT NOT NULL)")
 
-    return new AppBuilder(fs, db)
+    return new AppBuilder(source, db, owner)
   }
 
-  /** The build of the app's current files, made once per version. */
+  /** The build of the source's current files, made once per version. */
   async build(): Promise<Build> {
     // The version first: files changed after it are built under this older version, which no
     // later call asks for.
-    const version = await this.#fs.version()
+    const version = await this.#source.version()
 
     if (this.#last?.version !== version) this.#last = { version, build: this.#make(version) }
 
@@ -62,8 +72,11 @@ export class AppBuilder {
     try {
       const files = new InMemoryFileSystem()
       const assets: Record<string, string | ArrayBuffer> = {}
+      const sources = new Map<string, string>()
 
-      for (const { path, data } of await this.#fs.appContents()) {
+      for (const { path, data } of await this.#source.appContents()) {
+        if (imageType(path) === undefined) sources.set(path, decoder.decode(data))
+
         if (path === APP_LAYOUT.page) assets[`/${path}`] = withErrorReporting(decoder.decode(data))
         else if (path.startsWith(APP_LAYOUT.public)) assets[`/${path.slice(APP_LAYOUT.public.length)}`] = data.buffer
         else files.write(path, decoder.decode(data))
@@ -72,8 +85,17 @@ export class AppBuilder {
       const manifest = files.read("package.json")
 
       if (manifest === null) throw new Error("package.json is missing.")
+      await this.#db.run(
+        "INSERT INTO package_users (owner, manifest) VALUES (?, ?) ON CONFLICT (owner) DO UPDATE SET manifest = excluded.manifest",
+        this.#owner,
+        manifest,
+      )
 
-      for (const [path, text] of await this.#packages(manifest)) files.write(path, text)
+      for (const [path, text] of await this.#packages(manifest)) {
+        files.write(path, text)
+        sources.set(path, text)
+      }
+
       checkImports(files)
 
       const app = await createApp({
@@ -85,7 +107,7 @@ export class AppBuilder {
         assets,
       })
 
-      return { ok: true, version, app, assets: createMemoryStorage(app.assets), files }
+      return { ok: true, version, app, assets: createMemoryStorage(app.assets), sources }
     } catch (error) {
       return { ok: false, error: (error instanceof Error ? error.message : String(error)).slice(0, MAX_ERROR) }
     }
@@ -117,7 +139,7 @@ export class AppBuilder {
 
     if (warnings.length > 0) throw new Error(`Some packages couldn't be installed:\n${warnings.join("\n")}`)
     const packages = new Map(files.list("node_modules/").map((path) => [path, files.read(path) ?? ""]))
-    await this.#db.run("DELETE FROM app_packages")
+    await this.#db.run("DELETE FROM app_packages WHERE manifest NOT IN (SELECT manifest FROM package_users)")
 
     for (const [path, text] of packages) {
       await this.#db.run("INSERT INTO app_packages (manifest, path, text) VALUES (?, ?, ?)", manifest, path, text)

@@ -8,6 +8,8 @@ const FOLDER = `${APP_LAYOUT.public}images/`
 const extensionOf = (mimeType: Attachment["file"]["mimeType"]) =>
   Object.entries(IMAGE_TYPES).find(([, type]) => type === mimeType)?.[0] ?? "png"
 
+export const fromBase64 = (data: string) => Uint8Array.from(atob(data), (char) => char.charCodeAt(0))
+
 /**
  * Saves the images the person attached as files in the app, named after the names they had, and
  * returns what the builder gets of each: a note saying where its file is, then its view.
@@ -17,7 +19,7 @@ export async function saveAttachments(fs: SqliteFs, attachments: Attachment[]): 
 
   for (const attachment of attachments) {
     const path = await freePath(fs, slug(attachment.name), extensionOf(attachment.file.mimeType))
-    await fs.writeAppFile(path, Uint8Array.from(atob(attachment.file.data), (char) => char.charCodeAt(0)))
+    await fs.writeAppFile(path, fromBase64(attachment.file.data))
     const url = `./${path.slice(APP_LAYOUT.public.length)}`
 
     parts.push(

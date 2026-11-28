@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { Chat } from "../components/Chat"
 import { CodeView } from "../components/CodeView"
 import { Preview, type Device } from "../components/Preview"
+import { Publish } from "../components/Publish"
 import { ThemeToggle } from "../components/Theme"
 import { iconButtonClass } from "../components/ui"
 import { useProject } from "../lib/project"
@@ -150,6 +151,7 @@ function Builder() {
           <IconButton label="Open in a new tab" href={paths.preview(id)}>
             <ExternalLink className="size-[18px]" />
           </IconButton>
+          {state.connected && <Publish id={id} title={title} sites={state.sites} published={state.published} />}
         </div>
 
         <div className="min-h-0 flex-1 px-3 pb-3 sm:px-4 sm:pb-4">

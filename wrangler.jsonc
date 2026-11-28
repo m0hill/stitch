@@ -8,13 +8,19 @@
     "bindings": [
       { "name": "PROJECT", "class_name": "ProjectDO" },
       { "name": "AUTH", "class_name": "AuthDO" },
-      { "name": "APP_DATA", "class_name": "AppDataDO" }
+      { "name": "APP_DATA", "class_name": "AppDataDO" },
+      { "name": "SITES", "class_name": "SiteDO" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["ProjectDO", "AuthDO"] },
-    { "tag": "v2", "new_sqlite_classes": ["AppDataDO"] }
+    { "tag": "v2", "new_sqlite_classes": ["AppDataDO"] },
+    { "tag": "v3", "new_sqlite_classes": ["SiteDO"] }
   ],
+  // Where published apps live, "*" standing for each one's address, like "https://*.apps.example.com".
+  // Empty turns publishing off; it needs a domain on Cloudflare with a wildcard DNS record and route
+  // (README). Locally, .dev.vars sets it to http://*.localhost:8799, which needs no setup.
+  "vars": { "SITE_URL": "" },
   "worker_loaders": [{ "binding": "LOADER" }],
   "observability": { "enabled": true }
 }

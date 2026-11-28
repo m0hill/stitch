@@ -53,5 +53,12 @@
       "lightningcss",
       "workerd"
     ]
+  },
+  "cloudflare": {
+    "bindings": {
+      "STITCH_PASSWORD": {
+        "description": "The password for signing in to Stitch. Pick a long one: anyone who has it can build apps on your ChatGPT plan."
+      }
+    }
   }
 }

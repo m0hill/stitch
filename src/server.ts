@@ -1,5 +1,8 @@
 import handler from "@tanstack/react-start/server-entry"
-import { imageType, parseRoute, paths } from "./protocol"
+import { chatgptRoute } from "./worker/auth"
+import { gate } from "./worker/login"
+import { publishRoute, serveSite } from "./worker/publish"
+import { parseRoute, paths } from "./protocol"
 
 export { AppDatabase, AppDataDO } from "./worker/app/database"
 
@@ -7,9 +10,20 @@ export { AuthDO } from "./worker/auth"
 
 export { ProjectDO } from "./worker/project"
 
+export { SiteDO } from "./worker/publish"
+
 export default {
   async fetch(request, env) {
+    const site = await serveSite(request, env)
+
+    if (site !== undefined) return site
+    const blocked = await gate(request, env)
+
+    if (blocked !== undefined) return blocked
     const url = new URL(request.url)
+
+    if (url.pathname === paths.chatgpt) return await chatgptRoute(request, env)
+
     const route = parseRoute(url)
 
     if (route === undefined) return await handler.fetch(request)
@@ -26,24 +40,12 @@ export default {
         return await project.fetch(request)
       case "files":
         return Response.json(await project.files())
-      case "file": {
-        const data = await project.file(route.path)
-
-        return data === undefined
-          ? new Response("Not found", { status: 404 })
-          : new Response(new Uint8Array(data), { headers: { "Content-Type": imageType(route.path) ?? "text/plain; charset=utf-8" } })
-      }
-
-      case "image": {
-        const image = await project.image(route.entry, route.index)
-
-        return image === undefined
-          ? new Response("Not found", { status: 404 })
-          : new Response(Uint8Array.from(atob(image.data), (char) => char.charCodeAt(0)), {
-              // An entry never changes, so neither does its image.
-              headers: { "Content-Type": image.mimeType, "Cache-Control": "private, max-age=31536000, immutable" },
-            })
-      }
+      case "publish":
+        return await publishRoute(request, project)
+      case "file":
+        return await project.file(route.path)
+      case "image":
+        return await project.image(route.entry, route.index)
 
       case "unknown":
         return new Response("Not found", { status: 404 })

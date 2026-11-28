@@ -1,6 +1,7 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers"
 import { defineTool } from "@earendil-works/pi-durable"
 import { arr, nul, num, obj, opt, str, union } from "@earendil-works/pi-schema"
+import { APP_LAYOUT } from "./layout"
 
 type SqlValue = string | number | null | ArrayBuffer
 
@@ -73,7 +74,7 @@ export const DATABASE_TOOL = "database"
 
 export const DATABASE_PROMPT = `Data:
 
-- Whatever the person keeps goes in the app's database, through src/server.ts: a to-do list, notes, posts, sign-ups, scores, an inventory. People expect it on every device they open the app on, and the browser loses it.
+- Whatever the person keeps goes in the app's database, through ${APP_LAYOUT.server}: a to-do list, notes, posts, sign-ups, scores, an inventory. People expect it on every device they open the app on, and the browser loses it.
 - The browser (localStorage) holds only how the app looks and what's on screen: a theme, a chosen tab, a game in progress.
 - When you finish, say in plain words where the app keeps things ("your list is saved, so it's there on your phone too").
 - The database is SQLite, the server's c.env.DB: \`const rows = await c.env.DB.query<Todo>("SELECT * FROM todos WHERE done = ?", 0)\` returns an array of rows; \`const { changes } = await c.env.DB.run("INSERT INTO todos (title) VALUES (?)", title)\` changes data. Always pass values as ? parameters, never by building SQL strings.
@@ -84,7 +85,7 @@ export const databaseTool = (db: DurableObjectStub<AppDataDO>) =>
   defineTool({
     name: DATABASE_TOOL,
     description:
-      "Run SQL (SQLite) on the app's database, the one src/server.ts reaches as c.env.DB. Use it to create or change tables and to check data. Without sql, lists the tables with their columns and row counts.",
+      `Run SQL (SQLite) on the app's database, the one ${APP_LAYOUT.server} reaches as c.env.DB. Use it to create or change tables and to check data. Without sql, lists the tables with their columns and row counts.`,
     parameters: obj(
       {
         sql: opt(str({ description: "One SQL statement. Use ? for values." })),

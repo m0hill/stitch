@@ -114,7 +114,8 @@ function turns(items: ChatItem[]): Turn[] {
 
     if (item.kind === "user") result.push({ speaker: "you", item })
     else if (last?.speaker === "builder") last.items.push(item)
-    else result.push({ speaker: "builder", key: item.key, items: [item] })
+    // Keyed by what it answers: its first item's key changes once the streamed text is saved.
+    else result.push({ speaker: "builder", key: `${last?.speaker === "you" ? last.item.key : "start"}:reply`, items: [item] })
   }
 
   return result
@@ -122,7 +123,7 @@ function turns(items: ChatItem[]): Turn[] {
 
 // The builder's words, with the steps between them gathered into one line each.
 function BuilderTurn({ items, children }: { items: Done[]; children?: ReactNode }) {
-  const blocks: ({ kind: "builder"; key: string; text: string } | { kind: "steps"; key: string; steps: Step[] })[] = []
+  const blocks: (Extract<Done, { kind: "builder" }> | { kind: "steps"; key: string; steps: Step[] })[] = []
 
   for (const item of items) {
     const last = blocks.at(-1)
@@ -138,7 +139,7 @@ function BuilderTurn({ items, children }: { items: Done[]; children?: ReactNode 
         block.kind === "steps" ? (
           <Steps key={block.key} steps={block.steps} />
         ) : (
-          <Markdown key={block.key} className="reply" isAnimating={block.key === "live"}>
+          <Markdown key={block.key} className="reply" isAnimating={block.live}>
             {block.text}
           </Markdown>
         ),
@@ -149,6 +150,18 @@ function BuilderTurn({ items, children }: { items: Done[]; children?: ReactNode 
 }
 
 const SUGGESTIONS = ["Make it more playful", "Add a dark mode", "Make it nicer on phones"]
+
+function Attached({ projectId, entry, count }: { projectId: string; entry: number; count: number }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      {Array.from({ length: count }, (_, index) => paths.image(projectId, entry, index)).map((src) => (
+        <a key={src} href={src} target="_blank" rel="noreferrer">
+          <img src={src} alt="An image you added" loading="lazy" className="h-24 rounded-xl border border-border object-cover" />
+        </a>
+      ))}
+    </div>
+  )
+}
 
 type Props = {
   projectId: string
@@ -201,14 +214,8 @@ export function Chat({ projectId, chat, connected, onPrompt, onStop, onContinue 
                     <span className="mr-2 font-bold text-foreground">You</span>
                     {turn.item.text}
                   </p>
-                  {turn.item.images > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                      {Array.from({ length: turn.item.images }, (_, index) => paths.image(projectId, Number(turn.item.key), index)).map((src) => (
-                        <a key={src} href={src} target="_blank" rel="noreferrer">
-                          <img src={src} alt="An image you added" loading="lazy" className="h-24 rounded-xl border border-border object-cover" />
-                        </a>
-                      ))}
-                    </div>
+                  {turn.item.entry !== undefined && turn.item.images > 0 && (
+                    <Attached projectId={projectId} entry={turn.item.entry} count={turn.item.images} />
                   )}
                 </div>
               ) : (

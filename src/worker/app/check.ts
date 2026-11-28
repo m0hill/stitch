@@ -4,9 +4,6 @@ import type { SqliteFs } from "../vfs"
 import type { AppBuilder } from "./build"
 import { loadChecker } from "./checker/load"
 import type { LookProblem } from "./checker/look"
-import { APP_LAYOUT } from "./layout"
-
-const decoder = new TextDecoder()
 
 // After each change to the files, the agent learns whether the app still builds and whether its
 // code checks out (types and lint rules), so it fixes both before it calls the app done. Problems
@@ -49,16 +46,7 @@ async function report(builder: AppBuilder, fs: SqliteFs, told: Set<string>): Pro
   if (!build.ok) return `The app doesn't build now (fine if files it needs are still to come):\n${build.error}`
   // TypeScript is large: loaded only once a build is checked.
   const { check } = await loadChecker()
-  const sources = new Map(build.files.list().map((path) => [path, build.files.read(path) ?? ""]))
-
-  // The page and stylesheets are served as they are, so the build keeps them out of its sources.
-  for (const { path } of await fs.appFiles()) {
-    if (path === APP_LAYOUT.page || (path.startsWith(APP_LAYOUT.public) && path.endsWith(".css"))) {
-      sources.set(path, decoder.decode(await fs.appFile(path)))
-    }
-  }
-
-  const { problems, look, fixed } = await check(sources)
+  const { problems, look, fixed } = await check(build.sources)
 
   for (const [path, text] of fixed) await fs.writeAppFile(path, text)
   // The agent's copy of a fixed file is now out of date, so an edit to it could miss.

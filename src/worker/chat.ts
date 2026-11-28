@@ -13,7 +13,7 @@ import {
 import type { Context } from "@earendil-works/chord/context"
 import type { ImageContent, TextContent, ThinkingContent, ToolCall } from "@earendil-works/pi-ai"
 import type { ChatItem, ChatState, Step } from "../protocol"
-import { stepOf } from "./steps"
+import { stepOf } from "./tools"
 
 // A message's content as stored or streamed: plain text, or parts (text, images, tool calls, …).
 type Content = string | (TextContent | ImageContent | ThinkingContent | ToolCall)[]
@@ -32,9 +32,16 @@ const stepsOf = (content: Content): Step[] =>
       })
     : []
 
-// What the person wrote: their message's first part. Later parts are images and the notes that go
-// with them (ProjectDO.#content).
+/** A person's message as the builder gets it: what they wrote, then what goes with each attached image. */
+export const userContent = (text: string, attached: (TextContent | ImageContent)[]): string | (TextContent | ImageContent)[] =>
+  attached.length === 0 ? text : [{ type: "text", text }, ...attached]
+
+// What the person wrote: their message's first part (userContent).
 const said = (content: Content) => (Array.isArray(content) ? textOf(content.slice(0, 1)) : content)
+
+/** The images a person attached to a message, in order (paths.image counts them so). */
+export const imagesOf = (content: Content): ImageContent[] =>
+  Array.isArray(content) ? content.filter((part) => part.type === "image") : []
 
 const viewDoc = <T extends JsonObject>(view: ConversationView, token: ConversationDocToken<T>): T | undefined =>
   // SAFETY: a view's docs are keyed by kind, and pi-durable keeps each document under its token's kind.
@@ -81,7 +88,7 @@ export class ChatHistory {
     return {
       items: [
         ...this.#items,
-        ...(streamed === "" ? [] : [{ kind: "builder", key: "live", text: streamed } satisfies ChatItem]),
+        ...(streamed === "" ? [] : [{ kind: "builder", key: "live", text: streamed, live: true } satisfies ChatItem]),
         ...queued,
       ],
       busy,
@@ -106,9 +113,7 @@ export class ChatHistory {
       const text = textOf(message.content)
 
       if (UserEntry.is(entry)) {
-        const images = Array.isArray(message.content) ? message.content.filter((part) => part.type === "image").length : 0
-
-        this.#items.push({ kind: "user", key: String(entry.id), text: said(message.content), images })
+        this.#items.push({ kind: "user", key: String(entry.id), text: said(message.content), entry: entry.id, images: imagesOf(message.content).length })
       }
 
       // A failed attempt is saved before its retry, which then says it all again.
@@ -117,7 +122,7 @@ export class ChatHistory {
       if (AssistantEntry.is(entry) && !failed) {
         const steps = stepsOf(message.content)
 
-        if (text !== "") this.#items.push({ kind: "builder", key: String(entry.id), text })
+        if (text !== "") this.#items.push({ kind: "builder", key: String(entry.id), text, live: false })
 
         if (steps.length > 0) this.#items.push({ kind: "steps", key: `${entry.id}:steps`, steps })
       }

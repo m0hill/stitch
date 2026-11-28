@@ -1,7 +1,7 @@
 import { arr, bool, compile, lit, num, obj, oneOf, opt, str, union, type Static, type Validator } from "@earendil-works/pi-schema"
 
-// What the browser and the Worker say to each other: the project URLs, and the messages over a
-// project's WebSocket.
+// What the browser and the Worker share: URLs, the messages over a project's WebSocket, and the
+// formats both sides read (addresses, images, the ChatGPT login's state).
 
 const PROJECT_ID = /^[0-9a-f]{20}$/
 
@@ -14,15 +14,57 @@ export function newProjectId(): string {
 export const paths = {
   socket: (id: string) => `/api/projects/${id}/ws`,
   files: (id: string) => `/api/projects/${id}/files`,
-  file: (id: string, path: string) => `/api/projects/${id}/file?path=${encodeURIComponent(path)}`,
+  /** `version` (the files' version) keeps a browser from showing a cached older copy. */
+  file: (id: string, path: string, version?: string) =>
+    `/api/projects/${id}/file?path=${encodeURIComponent(path)}${version === undefined ? "" : `&v=${version}`}`,
   /** The `index`th image the person attached to chat entry `entry`. */
   image: (id: string, entry: number, index: number) => `/api/projects/${id}/image?entry=${entry}&index=${index}`,
   /** The app, served as it runs; its own paths go after it. */
   preview: (id: string) => `/p/${id}/`,
+  /** The ChatGPT login (ChatGptState): GET reads it, POST starts signing in, or finishes it given
+   * `{ callback }`, the address the browser ended on. */
+  chatgpt: "/api/chatgpt",
+  /** POST `{ address }` publishes the app as it is now; DELETE unpublishes it. */
+  publish: (id: string) => `/api/projects/${id}/publish`,
+}
+
+/**
+ * A published app's address: the name in front of the sites domain, as in "crumb-and-co" in
+ * crumb-and-co.example.com. One DNS label, so lowercase letters, digits and inner hyphens.
+ */
+export const ADDRESS = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/
+
+/** An address made from the app's title, for the person to change if they like. */
+export function addressFrom(title: string): string {
+  const address = title
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 40)
+    .replace(/^-+|-+$/g, "")
+
+  return address === "" ? "my-app" : address
+}
+
+/** Where the app published at `address` lives, from the sites pattern ("https://*.example.com"). */
+export const siteUrl = (sites: string, address: string) => `${sites.replace("*", address)}/`
+
+/** What follows a published app's address in its host: ".example.com" for "https://*.example.com". */
+export const siteSuffix = (sites: string) => new URL(sites.replace("*", "x")).host.slice(1)
+
+/** The address a request to a published app names, or undefined for any other request. */
+export function siteAddress(url: URL, sites: string): string | undefined {
+  const suffix = siteSuffix(sites)
+
+  if (!url.host.endsWith(suffix)) return undefined
+  const address = url.host.slice(0, -suffix.length)
+
+  return ADDRESS.test(address) ? address : undefined
 }
 
 export type Route =
-  | { kind: "socket" | "files" | "unknown"; id: string }
+  | { kind: "socket" | "files" | "publish" | "unknown"; id: string }
   | { kind: "file"; id: string; path: string }
   | { kind: "image"; id: string; entry: number; index: number }
   /** `path` is undefined for "/p/<id>", which lacks the slash apps' relative links need. */
@@ -54,6 +96,8 @@ export function parseRoute(url: URL): Route | undefined {
 
   if (route === "files") return { kind: "files", id }
 
+  if (route === "publish") return { kind: "publish", id }
+
   if (route === "file") return { kind: "file", id, path: url.searchParams.get("path") ?? "" }
 
   if (route === "image") {
@@ -67,6 +111,16 @@ export function parseRoute(url: URL): Route | undefined {
 
   return { kind: "unknown", id }
 }
+
+const ChatGptStateSchema = obj({
+  connected: bool(),
+  /** A sign-in going on: OpenAI's page for it once ready, or why it stopped. */
+  signIn: opt(obj({ url: opt(str()), error: opt(str()) })),
+})
+
+export type ChatGptState = Static<typeof ChatGptStateSchema>
+
+export const chatGptStates = compile(ChatGptStateSchema)
 
 /** The type of the message an app's page posts to the builder window when it fails. */
 export const APP_ERROR = "stitch:error"
@@ -120,9 +174,10 @@ const StepSchema = obj({ action: oneOf(["look", "write", "change", "data", "lear
 export type Step = Static<typeof StepSchema>
 
 const ChatItemSchema = union([
-  /** `images` counts the images attached; paths.image fetches each, by the entry's key. */
-  obj({ kind: lit("user"), key: str(), text: str(), images: num() }),
-  obj({ kind: lit("builder"), key: str(), text: str() }),
+  /** `entry`: the chat entry, once saved (paths.image fetches its `images` from it). */
+  obj({ kind: lit("user"), key: str(), text: str(), entry: opt(num()), images: num() }),
+  /** `live`: still streaming in. */
+  obj({ kind: lit("builder"), key: str(), text: str(), live: bool() }),
   obj({ kind: lit("steps"), key: str(), steps: arr(StepSchema) }),
 ])
 
@@ -147,6 +202,11 @@ const ServerMessageSchema = obj({
   chat: ChatStateSchema,
   /** The app's files' version: changes whenever any file does. */
   version: str(),
+  /** Where published apps live, "*" standing for the address: "https://*.example.com". Undefined
+   * when publishing isn't set up (SITE_URL is empty). */
+  sites: opt(str()),
+  /** Undefined until the app is published. `current`: it holds the app's latest files. */
+  published: opt(obj({ address: str(), current: bool() })),
 })
 
 export type ServerMessage = Static<typeof ServerMessageSchema>

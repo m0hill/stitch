@@ -1,8 +1,8 @@
-import { defineTool, section, type ToolRegistration } from "@earendil-works/pi-durable"
+import { defineTool, section } from "@earendil-works/pi-durable"
 import { obj, oneOf } from "@earendil-works/pi-schema"
 
 // Skills (skills/<name>/SKILL.md, described in skills/README.md), bundled at build time. The
-// prompt lists them and the `skill` tool loads one; with none, both are left out.
+// prompt lists them and the `skill` tool loads one.
 
 type Skill = { name: string; description: string; body: string }
 
@@ -26,24 +26,19 @@ function parseSkill(path: string, text: string): Skill {
 
 export const SKILL_TOOL = "skill"
 
-export const skillsSection = section("skills", () =>
-  SKILLS.length === 0
-    ? undefined
-    : `Skills hold instructions for particular kinds of work. Before starting work one covers, load it with the skill tool:\n\n${SKILLS.map((skill) => `- ${skill.name}: ${skill.description}`).join("\n")}`,
+export const skillsSection = section(
+  "skills",
+  () =>
+    `Skills hold instructions for particular kinds of work. Before starting work one covers, load it with the ${SKILL_TOOL} tool:\n\n${SKILLS.map((skill) => `- ${skill.name}: ${skill.description}`).join("\n")}`,
 )
 
-export const skillTools = (): ToolRegistration[] =>
-  SKILLS.length === 0
-    ? []
-    : [
-        defineTool({
-          name: SKILL_TOOL,
-          description: "Load a skill's instructions by name.",
-          parameters: obj({ name: oneOf(SKILLS.map((skill) => skill.name)) }, { open: true }),
-          execute: async ({ name }) => {
-            const skill = SKILLS.find((candidate) => candidate.name === name)
+export const skillTool = defineTool({
+  name: SKILL_TOOL,
+  description: "Load a skill's instructions by name.",
+  parameters: obj({ name: oneOf(SKILLS.map((skill) => skill.name)) }, { open: true }),
+  execute: async ({ name }) => {
+    const skill = SKILLS.find((candidate) => candidate.name === name)
 
-            return { output: [{ type: "text", text: skill?.body ?? `No skill named ${name}.` }] }
-          },
-        }),
-      ]
+    return { output: [{ type: "text", text: skill?.body ?? `No skill named ${name}.` }] }
+  },
+})

@@ -109,7 +109,7 @@ function dealer(id: string): <T>(list: readonly T[]) => T {
   }
 }
 
-export type Look = { theme: Theme; discipline: string; forms: string; signature: string }
+type Look = { theme: Theme; discipline: string; forms: string; signature: string }
 
 /** The look dealt to project `id`. */
 export function dealLook(id: string): Look {

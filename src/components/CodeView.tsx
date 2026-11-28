@@ -92,7 +92,7 @@ export function CodeView({ id, version }: { id: string; version: string }) {
       <div className={`scrollbar-thin min-h-0 min-w-0 flex-1 overflow-auto ${browsing ? "max-sm:hidden" : ""}`}>
         {shown !== undefined && imageType(shown) !== undefined ? (
           <div className="grid min-h-full place-items-center p-6">
-            <img src={`${paths.file(id, shown)}&v=${version}`} alt={shown} className="max-h-full max-w-full" />
+            <img src={paths.file(id, shown, version)} alt={shown} className="max-h-full max-w-full" />
           </div>
         ) : shown !== undefined && text !== undefined && (
           <File

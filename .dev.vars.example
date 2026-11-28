@@ -1,3 +1,2 @@
-# The "openai" entry of a pi auth.json (OpenAI's official "Sign in with ChatGPT" login), on one line:
-# OPENAI_AUTH='{"openai":{"type":"oauth","access":"...","refresh":"...","expires":0,"clientId":"...","scopes":[]}}'
-OPENAI_AUTH=''
+# The password for signing in to Stitch. Pick a long one: anyone who has it can use your ChatGPT plan.
+STITCH_PASSWORD=

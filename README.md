@@ -1,48 +1,78 @@
 # Stitch
 
-A small app builder that runs entirely on Cloudflare. Someone describes an app in a chat, an agent writes it, and a live preview updates beside the chat.
+A small app builder that runs entirely on your own Cloudflare account and builds with your ChatGPT plan. Someone describes an app in a chat, an agent writes it, and a live preview updates beside the chat.
+
+It's made for one person: set it up for someone who isn't technical, and they get their own app builder instead of a Replit or Lovable account.
 
 ## How it works
 
-One Worker serves everything. `src/server.ts` is its entry: it sends `/api/projects/<id>/*` and `/p/<id>/*` to that project's Durable Object, and everything else to the UI.
+One Worker serves everything. `src/server.ts` is its entry and only dispatches. A published app's own host (`<address>.<sites domain>`) goes to the project that published it; everything else passes the password gate first. Then `/api/projects/<id>/*` and `/p/<id>/*` go to that project's Durable Object, `/api/chatgpt` to the ChatGPT login, and the rest to the UI.
 
 | Piece | What it does |
 |---|---|
-| `src/protocol.ts` | What the browser and the Worker share: the project URLs and id format, and every message over a project's WebSocket. |
+| `src/protocol.ts` | What the browser and the Worker share: the URLs and project id format, every message over a project's WebSocket, the ChatGPT login's state, published app addresses, image types and limits, and the error message an app's page posts to the builder. |
 | `src/routes/` | The UI, in [TanStack Start](https://tanstack.com/start) with Tailwind: the home page (`index.tsx`) and the builder (`project.$id.tsx`, chat beside a preview and a code view). |
 | `src/components/`, `src/lib/` | Its parts, and `useProject()`, which keeps a project's chat and files in sync. Your apps are listed from `localStorage`. |
 | `src/worker/project.ts` | `ProjectDO`, one per app. Runs a [pi-durable](https://github.com/earendil-works/pi/tree/main/packages/durable) Harness on the object's SQLite, so a run survives eviction and resumes on the alarm, and streams the chat to browsers. |
-| `src/worker/chat.ts` | Turns pi-durable's conversation view into the chat the UI shows: what each side said, and whether the builder is working. |
-| `src/worker/tools.ts` | The builder's tools: pi-durable's `read`, `write` and `edit`, `list_files`, and `database`. |
+| `src/worker/chat.ts` | Turns pi-durable's conversation view into the chat the UI shows: what each side said, and whether the builder is working. Also how a person's message (text, then attached images) is stored. |
+| `src/worker/title.ts` | The project's name: the first line of the first message at once, then a short name the model picks. |
+| `src/worker/tools.ts` | The builder's tools (pi-durable's `read`, `write` and `edit`, `list_files`, `database` and `skill`) and how the chat names each call. A new tool lands here. |
+| `src/worker/direction.ts` | Each app's dealt look: a theme (colors and fonts, written into the starting page) and a brief, picked from the project's id so it holds across turns. Pages meant to win someone over replace the theme. |
 | `src/worker/prompt.ts` | What the agent is told: who it talks to, then `app/prompt.ts`. |
 | `src/worker/app/` | Everything a generated app relies on, so a change to apps lands here. `layout.ts` names its files; `template.ts` is what it starts as (React + TypeScript with Tailwind and zod, a [Hono](https://hono.dev) server, and helpers in `src/lib` for stores, saved data, server data and a clock); `prompt.ts` describes both to the agent. |
-| `src/worker/app/build.ts` | Builds the app with [`@cloudflare/worker-bundler`](https://www.npmjs.com/package/@cloudflare/worker-bundler) (esbuild in the Worker), once per file version. Installs npm packages from `package.json` once and keeps them in the project's SQLite. A missing package or import is a build error. `preview.ts` serves the build. |
+| `src/worker/app/build.ts` | Builds the app with [`@cloudflare/worker-bundler`](https://www.npmjs.com/package/@cloudflare/worker-bundler) (esbuild in the Worker), once per file version. Installs npm packages from `package.json` once and keeps them in the project's SQLite. A missing package or import is a build error. `preview.ts` serves a build, for the preview and for published apps. |
 | `src/worker/app/check.ts`, `checker/` | After every write or edit, tells the agent whether the app builds and what the checker found: TypeScript type errors (TypeScript 6 with its declaration files bundled), React's rules of hooks, no `useState` or effects (`checker/react-rules.ts`, whose messages point to the helpers), and the anti-slop lint rules copied from hearth (`anti-slop/UPSTREAM.md`), run through ESLint. Problems with a sure fix (spacing) are fixed in place. Loaded only when a check runs. |
 | `src/worker/app/database.ts` | Each app's database: SQLite in its own Durable Object (`AppDataDO`), so an app never reaches the project's files or chat. The app's server gets it as `env.DB` (`query` and `run`) through the `AppDatabase` entrypoint; the agent uses the same database through the `database` tool. |
 | `src/worker/vfs.ts` | The project's files, in the same SQLite, through pi-durable's queued adapter. Implements pi-durable's `ExecutionEnv`, so its built-in `read`, `write`, and `edit` tools work unchanged. There is no shell. |
-| `src/worker/auth.ts` | `AuthDO`, the one copy of the ChatGPT login. Every project asks it for credentials, so token refreshes never race. |
-| `src/worker/skills.ts`, `src/worker/skills/` | Skills: instructions for particular kinds of work, each a `SKILL.md` (format in `skills/README.md`). The prompt lists them and a `skill` tool loads one. There are none yet, so the agent sees neither. |
+| `src/worker/publish.ts` | Publishing. `Published` keeps a frozen copy of the app's files in the project's SQLite, checks that it builds, and serves it until the next publish, on the same database as the preview. It also answers the publish requests and the published apps' hosts. `SiteDO`, one per address, records which project holds it, so addresses are unique and visitors never see the project id. |
+| `src/worker/login.ts` | The password: `gate()` answers every request that isn't let through. Everything but published apps waits behind `STITCH_PASSWORD`; signing in sets a year-long cookie signed with a key made from it. Requests from other origins (a published app's host) can't act with the cookie. |
+| `src/worker/auth.ts` | `AuthDO`, the one copy of the ChatGPT login. The owner signs in from the home page ("Sign in with ChatGPT", finished by pasting the address it ends on). Every project asks it for credentials, so token refreshes never race. It also answers the sign-in requests. |
+| `src/worker/skills.ts`, `src/worker/skills/` | Skills: instructions for particular kinds of work, each a `SKILL.md` (format in `skills/README.md`). The prompt lists them and the `skill` tool loads one. `design` guides how apps look. |
 
 The preview serves the built page and `public/` files; requests that match none go to the app's server, loaded as a [Dynamic Worker](https://developers.cloudflare.com/dynamic-workers/) through the `LOADER` binding. Its only binding is `env.DB`; it has no internet. The page reports its errors to the builder window, which offers to ask the builder for a fix.
+
+## Deploy
+
+You need a Cloudflare account on the Workers Paid plan ($5 a month): building an app takes far more than the free plan's 10 ms of CPU per request.
+
+1. Clone this repository and deploy it from your machine:
+
+   ```bash
+   pnpm install
+   pnpm exec wrangler login
+   pnpm exec wrangler secret put STITCH_PASSWORD   # the password for signing in to Stitch
+   pnpm run deploy                                 # not `pnpm deploy`, which is pnpm's own command
+   ```
+
+   Or, once this repository is public, use the button, which copies it into your GitHub account, asks for the password and deploys on every push:
+
+   [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=REPOSITORY_URL)
+
+2. Open the Worker's address (`https://stitch.<your-subdomain>.workers.dev`), sign in with the password, and press **Sign in with ChatGPT**. Sign in on OpenAI's page; it ends on a `127.0.0.1:1455` page that won't load. Paste that page's address into Stitch. The login stays connected from then on.
+
+The password keeps strangers off your ChatGPT plan: pick a long one. Changing it (`wrangler secret put STITCH_PASSWORD` again) signs every device out.
+
+### Publishing
+
+Published apps each get an address of their own, so publishing needs a domain on Cloudflare (a `workers.dev` address can't have addresses under it). Until it's set up, the Publish button says so. To turn it on, for a zone `example.com`:
+
+1. Set `SITE_URL` in `wrangler.jsonc` to `https://*.apps.example.com`.
+2. Add a DNS record `*.apps` (type `AAAA`, content `100::`, proxied).
+3. Add a Worker route `*.apps.example.com/*` for the `stitch` Worker (in `wrangler.jsonc` under `routes`, or in the dashboard).
+4. `pnpm run deploy`.
+
+Published apps are public; everything else stays behind the password.
 
 ## Run locally
 
 ```bash
 pnpm install
-cp .dev.vars.example .dev.vars   # then put your auth.json contents in OPENAI_AUTH
+cp .dev.vars.example .dev.vars   # then set a password
+echo 'SITE_URL=http://*.localhost:8799' >> .dev.vars   # publishing, locally
 pnpm dev                         # http://localhost:8799, also on the network
 ```
 
-`OPENAI_AUTH` is the contents of a pi `auth.json` holding an `openai` login (OpenAI's official "Sign in with ChatGPT"), on one line. Putting a new value replaces the stored login; refreshed tokens are kept in `AuthDO` after that.
-
-## Deploy
-
-```bash
-pnpm exec wrangler secret put OPENAI_AUTH
-pnpm deploy
-```
-
-Needs the Workers Paid plan (Durable Objects with SQLite and Worker Loader). Put Cloudflare Access in front before sharing the URL: there is no login of its own.
+Sign in with the password, then connect ChatGPT the same way as on a deploy. Published apps open at `<address>.localhost:8799`, on this machine only.
 
 ## Checks
 

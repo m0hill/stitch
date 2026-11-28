@@ -11,7 +11,7 @@ type App = {
 }
 
 /** Serves the app as it runs: its files first, everything else from its server. */
-export async function preview(app: App, request: Request, path: string): Promise<Response> {
+export async function serveApp(app: App, request: Request, path: string): Promise<Response> {
   const build = await app.builder.build()
 
   if (!build.ok) {

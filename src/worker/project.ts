@@ -2,7 +2,6 @@ import { DurableObject } from "cloudflare:workers"
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context"
 import { createModels, type Models } from "@earendil-works/pi-ai/models"
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai"
-import type { ImageContent, TextContent } from "@earendil-works/pi-ai"
 import {
   configure,
   ConversationBusy,
@@ -19,18 +18,20 @@ import {
 } from "@earendil-works/pi-durable"
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite"
 import { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
-import { parseClientMessage, type Attachment, type ServerMessage } from "../protocol"
+import { imageType, parseClientMessage, type ServerMessage } from "../protocol"
 import { appBindings, appDatabase } from "./app/database"
 import { credentials } from "./auth"
-import { ChatHistory } from "./chat"
-import { preview } from "./app/preview"
+import { ChatHistory, imagesOf, userContent } from "./chat"
+import { serveApp } from "./app/preview"
+import { Published, sites, type PublishResult } from "./publish"
 import { dealLook, directionSection } from "./direction"
 import { SYSTEM_PROMPT } from "./prompt"
-import { skillsSection, skillTools } from "./skills"
+import { skillsSection } from "./skills"
 import { AppBuilder } from "./app/build"
 import { buildCheck } from "./app/check"
-import { saveAttachments } from "./app/images"
+import { fromBase64, saveAttachments } from "./app/images"
 import { appTemplate } from "./app/template"
+import { ProjectTitle } from "./title"
 import { builderTools } from "./tools"
 import { APP_ROOT, SqliteFs } from "./vfs"
 
@@ -48,7 +49,8 @@ export class ProjectDO extends DurableObject<Env> {
   readonly #db: DurableObjectSqliteDatabase
   readonly #fs: Promise<SqliteFs>
   readonly #builder: Promise<AppBuilder>
-  readonly #title: Promise<{ value: string }>
+  readonly #title: Promise<ProjectTitle>
+  readonly #published: Promise<Published>
   #agent: Promise<Agent> | undefined
   #watching: Promise<ConversationWatch> | undefined
   #last: ServerMessage | undefined
@@ -65,13 +67,9 @@ export class ProjectDO extends DurableObject<Env> {
 
       return fs
     })()
-    this.#builder = this.#fs.then((fs) => AppBuilder.open(fs, db))
-    this.#title = (async () => {
-      await db.exec("CREATE TABLE IF NOT EXISTS project_title (title TEXT NOT NULL)")
-      const row = await db.get<{ title: string }>("SELECT title FROM project_title")
-
-      return { value: row?.title ?? "" }
-    })()
+    this.#builder = this.#fs.then((fs) => AppBuilder.open(fs, db, "preview"))
+    this.#published = this.#fs.then((fs) => Published.open(id, db, fs, env))
+    this.#title = ProjectTitle.open(db)
 
     // Woken with browsers still attached (after an eviction): they need the chat again.
     if (ctx.getWebSockets().length > 0) {
@@ -97,7 +95,7 @@ export class ProjectDO extends DurableObject<Env> {
       registry.install(
         defineExtension({
           name: "builder",
-          tools: [...builderTools(fs, appDatabase(this.env, this.#id)), ...skillTools()],
+          tools: builderTools(fs, appDatabase(this.env, this.#id)),
           hooks: [buildCheck(await this.#builder, fs)],
           sections: [section("preamble", () => SYSTEM_PROMPT, { tag: false }), skillsSection, directionSection(this.#id)],
         }),
@@ -186,31 +184,73 @@ export class ProjectDO extends DurableObject<Env> {
   }
 
   /** An image the person attached, as ChatHistory links it (paths.image). */
-  async image(entry: number, index: number): Promise<{ mimeType: string; data: string } | undefined> {
+  async image(entry: number, index: number): Promise<Response> {
     const { root } = await this.#open()
     // SAFETY: entry ids are numbers; one that names no entry finds nothing.
     const id = entry as EntryId
     const page = await root.entries({ minEntryId: id, maxEntryId: id }, 1, undefined, context)
     const content = page.items[0]?.model?.[0]?.content
+    const image = content === undefined ? undefined : imagesOf(content)[index]
 
-    return Array.isArray(content) ? content.filter((part) => part.type === "image")[index] : undefined
+    if (image === undefined) return new Response("Not found", { status: 404 })
+
+    return new Response(fromBase64(image.data), {
+      // An entry never changes, so neither does its image.
+      headers: { "Content-Type": image.mimeType, "Cache-Control": "private, max-age=31536000, immutable" },
+    })
   }
 
-  async file(path: string): Promise<Uint8Array | undefined> {
-    return await (await this.#fs).appFile(path)
+  /** One of the app's files, for the code view (paths.file). */
+  async file(path: string): Promise<Response> {
+    const data = await (await this.#fs).appFile(path)
+
+    if (data === undefined) return new Response("Not found", { status: 404 })
+
+    return new Response(data, { headers: { "Content-Type": imageType(path) ?? "text/plain; charset=utf-8" } })
   }
 
   async preview(request: Request, path: string): Promise<Response> {
-    return await preview(
-      {
-        builder: await this.#builder,
-        loader: this.env.LOADER,
-        name: this.#id,
-        env: appBindings(this.ctx, this.#id),
-      },
-      request,
-      path,
-    )
+    return await this.#serve(await this.#builder, request, path, "preview")
+  }
+
+  /** The app as published at `address`, for its visitors. */
+  async site(request: Request, address: string): Promise<Response> {
+    const builder = await (await this.#published).site(address)
+
+    if (builder === undefined) return new Response("Nothing is published here.", { status: 404 })
+
+    return await this.#serve(builder, request, new URL(request.url).pathname, "site")
+  }
+
+  async publish(address: string): Promise<PublishResult> {
+    const result = await (await this.#published).publish(address)
+    await this.#sendPublished()
+
+    return result
+  }
+
+  async unpublish(): Promise<void> {
+    await (await this.#published).unpublish()
+    await this.#sendPublished()
+  }
+
+  // The preview and the published app share the app's database; each names its own code in the loader.
+  async #serve(builder: AppBuilder, request: Request, path: string, kind: "preview" | "site"): Promise<Response> {
+    const app = { builder, loader: this.env.LOADER, name: `${this.#id}:${kind}`, env: appBindings(this.ctx, this.#id) }
+
+    return await serveApp(app, request, path)
+  }
+
+  // Publishing doesn't change the conversation, so it reaches the browsers here.
+  async #sendPublished(): Promise<void> {
+    this.#update({ published: await (await this.#published).state() })
+  }
+
+  // For what changes outside the conversation, which the watch doesn't see.
+  #update(change: Partial<ServerMessage>): void {
+    if (this.#last === undefined) return
+    this.#last = { ...this.#last, ...change }
+    this.#send(this.ctx.getWebSockets())
   }
 
   override async webSocketMessage(_socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
@@ -223,21 +263,14 @@ export class ProjectDO extends DurableObject<Env> {
 
       if (message.type === "prompt") {
         const title = await this.#title
-
-        // The first line names the project at once; a better name replaces it when it comes.
-        if (title.value === "" && message.text.trim() !== "") {
-          title.value = titleFrom(message.text)
-          await this.#db.run("INSERT INTO project_title (title) VALUES (?)", title.value)
-          // Failing leaves the first line as the name.
-          void this.#nameProject(models, message.text).catch(console.error)
-        }
+        await title.nameFrom(message.text, models, MODEL, () => this.#update({ title: title.value }))
 
         await root.submit(
           // Sent mid-run, it joins the run after the current tool round instead of waiting for it,
           // and Stop leaves it for the next run rather than dropping what the person typed.
           {
             type: "input",
-            content: await this.#content(message.text, message.images),
+            content: userContent(message.text, await saveAttachments(await this.#fs, message.images)),
             requestId: crypto.randomUUID(),
             whenBusy: "steer",
             onAbort: "keep",
@@ -255,14 +288,6 @@ export class ProjectDO extends DurableObject<Env> {
         }
       }
     })
-  }
-
-  // What the person said, then what the builder gets of each image they attached. The chat shows
-  // only the first part (chat.ts).
-  async #content(text: string, attachments: Attachment[]): Promise<string | (TextContent | ImageContent)[]> {
-    if (attachments.length === 0) return text
-
-    return [{ type: "text", text }, ...(await saveAttachments(await this.#fs, attachments))]
   }
 
   override async webSocketClose(socket: WebSocket): Promise<void> {
@@ -327,29 +352,8 @@ export class ProjectDO extends DurableObject<Env> {
       title: (await this.#title).value,
       chat: await history.state(view, context),
       version: await (await this.#fs).version(),
-    }
-  }
-
-  async #nameProject(models: Models, prompt: string): Promise<void> {
-    const model = models.getModel(MODEL.provider, MODEL.modelId)
-
-    if (model === undefined) throw new Error(`No model ${MODEL.modelId}`)
-
-    const reply = await models.completeSimple(model, {
-      systemPrompt: TITLE_PROMPT,
-      messages: [{ role: "user", content: prompt, timestamp: Date.now() }],
-    })
-
-    const name = reply.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("").trim().replace(/^["']|["'.]$/g, "")
-
-    if (reply.stopReason === "error" || name === "" || name.length > 60) return
-    const title = await this.#title
-    title.value = name
-    await this.#db.run("UPDATE project_title SET title = ?", name)
-
-    if (this.#last !== undefined) {
-      this.#last = { ...this.#last, title: name }
-      this.#send(this.ctx.getWebSockets())
+      sites: sites(this.env),
+      published: await (await this.#published).state(),
     }
   }
 
@@ -369,15 +373,4 @@ export class ProjectDO extends DurableObject<Env> {
   #closeSockets(): void {
     for (const socket of this.ctx.getWebSockets()) socket.close(1012, "Restarting")
   }
-}
-
-const TITLE_PROMPT =
-  "Name the app this person wants built, in 2 to 4 plain words, like a project title: \"Morning habit tracker\", \"Bakery website\". Sentence case, no quotes, no full stop. Reply with the name only."
-
-function titleFrom(prompt: string): string {
-  const line = prompt.trim().split("\n")[0] ?? ""
-
-  if (line.length <= 48) return line
-
-  return `${line.slice(0, 48).replace(/\s+\S*$/, "")}…`
 }

@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
 import { X } from "lucide-react"
 import { useState, useSyncExternalStore } from "react"
+import { ConnectChatGpt, useChatGpt } from "../components/ChatGpt"
 import { Composer, EMPTY_DRAFT, type Draft } from "../components/Composer"
 import { Wordmark } from "../components/Logo"
 import { ThemeToggle } from "../components/Theme"
@@ -61,6 +62,7 @@ function Home() {
   const recents = useRecents()
   const [draft, setDraft] = useState(EMPTY_DRAFT)
   const hello = useGreeting().split(" ")
+  const chatgpt = useChatGpt()
 
   const start = ({ text, images }: Draft) => {
     void navigate({ to: "/project/$id", params: { id: startProject(text, images) } })
@@ -99,6 +101,8 @@ function Home() {
               ))}
             </span>
           </h1>
+
+          {chatgpt.state?.connected === false && <ConnectChatGpt state={chatgpt.state} onSignIn={chatgpt.signIn} onFinish={chatgpt.finish} />}
 
           <div className="max-w-2xl" style={inkStyle("pink")}>
             <Composer

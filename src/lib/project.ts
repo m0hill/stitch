@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { arr, compile, str } from "@earendil-works/pi-schema"
-import { newProjectId, parseServerMessage, paths, type ChatState, type ClientMessage, type Attachment } from "../protocol"
+import { newProjectId, parseServerMessage, paths, type Attachment, type ClientMessage, type ServerMessage } from "../protocol"
 
-type ProjectState = { connected: boolean; title: string; chat: ChatState; version: string }
+type ProjectState = ServerMessage & { connected: boolean }
 
 const INITIAL: ProjectState = {
   connected: false,
   title: "",
   chat: { items: [], busy: false, retrying: false, ended: undefined },
   version: "",
+  sites: undefined,
+  published: undefined,
 }
 
 // The first message of a project started on the home page, waiting for the builder page to send
@@ -110,4 +112,15 @@ function ok(response: Response): Response {
   if (!response.ok) throw new Error(`${response.url}: ${response.status}`)
 
   return response
+}
+
+/** Publishes the app as it is now at `address`; resolves to the reason when it can't. */
+export async function publish(id: string, address: string): Promise<string | undefined> {
+  const response = await fetch(paths.publish(id), { method: "POST", body: JSON.stringify({ address }) })
+
+  return response.ok ? undefined : await response.text()
+}
+
+export async function unpublish(id: string): Promise<void> {
+  ok(await fetch(paths.publish(id), { method: "DELETE" }))
 }
