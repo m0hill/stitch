@@ -2,81 +2,69 @@ import { section } from "@earendil-works/pi-durable"
 
 // A starting point for each app's look, dealt at random from the project's id: left alone, the
 // model gives every app the same average look, and a dealt direction moves it somewhere new. The
-// same project always gets the same direction, so its look holds across turns.
+// same project always gets the same direction, so its look holds across turns. Small models follow
+// a spec far better than they choose one, so the theme comes ready-made (its contrast checked) and
+// is written into the app's page before the builder starts. Pages meant to win someone over swap it
+// for their own: people preferred those to dealt themes, while tools did as well with the dealt one.
 
-const WORLDS = [
-  "a seed packet",
-  "a boarding pass",
-  "a 1970s railway timetable",
-  "a museum wall label",
-  "a vintage arcade cabinet",
-  "a botanical field notebook",
-  "a ski resort trail map",
-  "a risograph zine",
-  "a convenience store receipt",
-  "a vinyl record sleeve",
-  "a chemistry lab label",
-  "a children's picture book",
-  "a weather station display",
-  "a library card catalog",
-  "a pinball backglass",
-  "a cassette tape insert",
-  "a postage stamp",
-  "a board game box",
-  "a national park sign",
-  "a diner menu",
-  "a sports scoreboard",
-  "a paint swatch card",
-  "a theatre ticket",
-  "a road sign",
-  "a pocket calculator",
-  "a sticker sheet",
-  "a 1990s computer desktop",
-  "a cookbook from the 1960s",
-  "a field guide to birds",
-  "a festival wristband",
-  "a subway map",
-  "an airline safety card",
-  "a candy wrapper",
-  "a school exercise book",
-  "a lighthouse chart",
-  "a typewriter manual",
-  "a gym class scoreboard",
-  "a garden centre plant tag",
-  "a planetarium poster",
-  "a record shop price sticker",
+type Font = { family: string; axes?: string; fallback: "sans-serif" | "serif" }
+
+export type Theme = {
+  /** Tailwind color names to hex: bg-paper, text-ink and so on. */
+  colors: { paper: string; surface: string; ink: string; muted: string; accent: string; "on-accent": string }
+  display: Font
+  body: Font
+}
+
+const sans = (family: string, axes?: string): Font => ({ family, axes, fallback: "sans-serif" })
+const serif = (family: string, axes?: string): Font => ({ family, axes, fallback: "serif" })
+
+const theme = (colors: string, display: Font, body: Font): Theme => {
+  const [paper = "", surface = "", ink = "", muted = "", accent = "", onAccent = ""] = colors.split(" ")
+
+  return { colors: { paper, surface, ink, muted, accent, "on-accent": onAccent }, display, body }
+}
+
+// Colors: paper, surface, ink, muted, accent, on-accent. Ink and muted meet 4.5:1 on paper and
+// surface, on-accent meets 4.5:1 on accent, and accent meets 3:1 on paper.
+const THEMES = [
+  theme("#f4f7fb #ffffff #14213d #4a5875 #d63d2e #ffffff", sans("Archivo Black"), sans("Archivo", "wght@400;600")),
+  theme("#12291f #1b3a2d #f1ecd8 #b9c4b0 #e0b23c #12291f", serif("Zilla Slab", "wght@600;700"), sans("Karla", "wght@400;600")),
+  theme("#ece9fb #ffffff #1a1f5c #4d4f80 #2340e0 #ffffff", sans("Unbounded", "wght@500;800"), sans("DM Sans", "wght@400;600")),
+  theme("#1c1c1e #2a2a2d #f2f2f0 #a9a9a6 #ff6a13 #1c1c1e", sans("Big Shoulders Display", "wght@700;900"), sans("IBM Plex Sans", "wght@400;600")),
+  theme("#e3f4ec #f7fcfa #3b2417 #6b5446 #0f7a56 #ffffff", sans("Fredoka", "wght@500;700"), sans("Nunito", "wght@400;700")),
+  theme("#0d2c45 #163b5a #eaf4fb #a9c3d6 #ffc62b #0d2c45", sans("Baloo 2", "wght@600;800"), sans("Lexend", "wght@400;600")),
+  theme("#fde6da #fff5ef #3d1438 #6e4a66 #7b2a74 #ffffff", serif("Gloock"), sans("Figtree", "wght@400;600")),
+  theme("#ffffff #f2f2f2 #0a0a0a #555555 #ff2e93 #0a0a0a", sans("Anton"), sans("Hanken Grotesk", "wght@400;600")),
+  theme("#0f3b3e #164c50 #eaf6f4 #a7c9c6 #ff7a5c #0f3b3e", sans("Syne", "wght@700;800"), sans("Manrope", "wght@400;600")),
+  theme("#efc449 #f7d873 #1b2548 #44401f #1b2548 #efc449", serif("Young Serif"), sans("Libre Franklin", "wght@400;600")),
+  theme("#fff0f6 #ffffff #123d1f #476653 #187a36 #ffffff", sans("Chewy"), sans("Rubik", "wght@400;600")),
+  theme("#2b3440 #36414f #f3f5f7 #b4bdc8 #f5e663 #2b3440", sans("Krona One"), sans("Work Sans", "wght@400;600")),
+  theme("#b3121f #9a0f1b #fff6d5 #f6cfc0 #ffe066 #7a0b14", sans("Bricolage Grotesque", "wght@400;800"), sans("Bricolage Grotesque", "wght@400;800")),
+  theme("#e8f0ff #ffffff #0b1f4d #3d5182 #1d5cff #ffffff", sans("Outfit", "wght@400;600;800"), sans("Outfit", "wght@400;600;800")),
+  theme("#173a2c #20493a #eef3ee #aec2b8 #f27d16 #173a2c", sans("Barlow Condensed", "wght@600;800"), sans("Barlow", "wght@400;600")),
+  theme("#ece6f7 #faf8fd #2a1f3d #5c5170 #d5392a #ffffff", sans("Epilogue", "wght@400;600;800"), sans("Epilogue", "wght@400;600;800")),
 ]
 
-const PALETTES = [
-  "tomato red and ink blue on paper white",
-  "deep forest green with brass yellow",
-  "electric cobalt with pale lilac",
-  "charcoal with signal orange",
-  "mint green and chocolate brown",
-  "sky blue and sunflower yellow",
-  "plum and peach",
-  "black and white with one fluorescent pink",
-  "teal and coral",
-  "navy and mustard",
-  "grass green and bubblegum pink",
-  "slate grey and lemon",
-  "cherry red and butter yellow",
-  "shades of one blue, light to dark",
-  "pine green and tangerine",
-  "lavender and tomato red",
-]
-
-const TYPE = [
-  "a heavy condensed sans for headings (Anton, Oswald)",
-  "a rounded friendly sans (Nunito, Fredoka)",
-  "a sturdy slab serif (Roboto Slab, Zilla Slab)",
-  "a wide, extended sans (Unbounded, Krona One)",
-  "a quirky display face (Bricolage Grotesque, Gloock)",
-  "a clean geometric sans in several weights (Outfit, Urbanist)",
-  "a hand-drawn or marker face for headings only (Caveat Brush, Gochi Hand)",
-  "a typewriter face for headings only (Special Elite, Courier Prime)",
-  "a bold, playful sans (Baloo 2, Chewy)",
-  "a sharp grotesque (Archivo, Schibsted Grotesk)",
+// How the look is organised, as rules: the thing they come from is never named, so the app can't
+// end up wearing it as a costume.
+const DISCIPLINES = [
+  "Dense rows split by hairline rules; numbers in tabular figures, aligned right; the accent marks status only.",
+  "Big slabs of flat color with hard edges; each section is one slab; headings huge and tightly set.",
+  "A strict grid of equal cells; each cell's label sits in its top-left corner.",
+  "Generous margins and very few things per screen: one thing at a time, shown large.",
+  "Stacked full-width bands, each a different tint from the palette.",
+  "Thick outlines around everything, flat fills and no soft shadows: parts look cut out and placed.",
+  "One long column read top to bottom, with dotted leaders between each label and its value.",
+  "Bold numerals are the main graphic; words come second.",
+  "Chunky, rounded controls with big touch targets and cheerful blocks of color.",
+  "Monospaced details (numbers, dates, codes) against the heading face: a precise, logged feel.",
+  "Overlapping layers: panels offset over blocks of color, with depth from hard shadows.",
+  "Everything hangs from one strong left edge; asymmetric, with open space on the right.",
+  "Color coding does the work: each kind of thing has its own color, used the same way everywhere.",
+  "An inverted panel: the main content sits on an ink-colored panel inside the paper page.",
+  "Small multiples: many identical small units (dots, squares, bars) that together show the state.",
+  "Type as decoration: one heading set very large, cropped at the edge or turned sideways.",
 ]
 
 const FORMS = [
@@ -121,19 +109,61 @@ function dealer(id: string): <T>(list: readonly T[]) => T {
   }
 }
 
-/** The look dealt to project `id`, as a prompt section. */
-export const directionSection = (id: string) => {
+export type Look = { theme: Theme; discipline: string; forms: string; signature: string }
+
+/** The look dealt to project `id`. */
+export function dealLook(id: string): Look {
   const deal = dealer(id)
 
-  const text = `A starting direction for this app's look, dealt at random so it doesn't look like every other app:
+  return { theme: deal(THEMES), discipline: deal(DISCIPLINES), forms: deal(FORMS), signature: deal(MOVES) }
+}
 
-- Borrow from: ${deal(WORLDS)}
-- Colors: ${deal(PALETTES)}
-- Type: ${deal(TYPE)}
-- Shapes: ${deal(FORMS)}
-- Signature: ${deal(MOVES)}
+const fontFace = (font: Font) => `"${font.family}", ${font.fallback}`
 
-Build the look from this. Take the borrowed thing's colors, type and shapes, not its words: the app's words stay about the app. Where one part fights what the app is for, swap that part for something just as unexpected, never for the usual choice. What the person asks for always wins.`
+/** The theme as the page's head: its fonts and its Tailwind theme variables. */
+export function themeHead(theme: Theme): string {
+  const families = [...new Set([theme.display, theme.body].map((font) => `family=${font.family.replaceAll(" ", "+")}${font.axes === undefined ? "" : `:${font.axes}`}`))]
+  const colors = Object.entries(theme.colors).map(([name, hex]) => `        --color-${name}: ${hex};`)
+
+  return `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?${families.join("&")}&display=swap" />
+    <style type="text/tailwindcss">
+      @theme {
+${colors.join("\n")}
+        --font-display: ${fontFace(theme.display)};
+        --font-sans: ${fontFace(theme.body)};
+      }
+
+      @layer base {
+        body {
+          background: var(--color-paper);
+          color: var(--color-ink);
+        }
+      }
+    </style>`
+}
+
+const themeLine = (theme: Theme) => {
+  const colors = Object.entries(theme.colors).map(([name, hex]) => `${name} ${hex}`).join(", ")
+
+  return `Theme, already in index.html: colors ${colors} (bg-paper, bg-surface, text-ink, text-muted, bg-accent, text-on-accent and so on); ${theme.display.family} for headings (font-display), ${theme.body.family} for the rest (the default). It is made for tools. If this app is a page meant to win someone over (a shop, an event, a landing page, a portfolio), replace those colors and fonts in index.html with ones drawn from its subject, keeping the same names.`
+}
+
+function lookText(id: string): string {
+  const { theme, discipline, forms, signature } = dealLook(id)
+
+  return `This app's look was dealt at random, so it doesn't look like every other app. Build from it:
+
+- ${themeLine(theme)}
+- Discipline: ${discipline}
+- Shapes: ${forms}
+- Signature: ${signature}
+
+A tool people come back to wears this with restraint: familiar controls in familiar places, the look carried by the theme, the shapes and the signature. A page meant to win someone over can wear it boldly. Where one part fights what the app is for, swap that part for something just as unexpected, never for the usual choice. What the person asks for always wins.`
+}
+
+/** The direction dealt to project `id`, as a prompt section. */
+export const directionSection = (id: string) => {
+  const text = lookText(id)
 
   return section("direction", () => text)
 }

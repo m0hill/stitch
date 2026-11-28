@@ -24,13 +24,13 @@ import { appBindings, appDatabase } from "./app/database"
 import { credentials } from "./auth"
 import { ChatHistory } from "./chat"
 import { preview } from "./app/preview"
-import { directionSection } from "./direction"
+import { dealLook, directionSection } from "./direction"
 import { SYSTEM_PROMPT } from "./prompt"
 import { skillsSection, skillTools } from "./skills"
 import { AppBuilder } from "./app/build"
 import { buildCheck } from "./app/check"
 import { saveAttachments } from "./app/images"
-import { TEMPLATE } from "./app/template"
+import { appTemplate } from "./app/template"
 import { builderTools } from "./tools"
 import { APP_ROOT, SqliteFs } from "./vfs"
 
@@ -61,7 +61,7 @@ export class ProjectDO extends DurableObject<Env> {
     this.#db = db
     this.#fs = (async () => {
       const fs = await SqliteFs.open(`project:${id}`, db)
-      await fs.seed(TEMPLATE)
+      await fs.seed(appTemplate(dealLook(id).theme))
 
       return fs
     })()

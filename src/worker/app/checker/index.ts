@@ -5,13 +5,15 @@ import { Linter } from "eslint/universal"
 import ts from "typescript"
 import { APP_LAYOUT } from "../layout"
 import antiSlop from "./anti-slop/index"
+import { fixLook, lookProblems, type LookProblem } from "./look"
 import { reactRules } from "./react-rules"
 
 // Checks an app's source the way an editor would: TypeScript's type errors, then lint rules that
-// catch what types don't (React's rules of hooks, and the anti-slop rules copied from hearth).
+// catch what types don't (React's rules of hooks and the anti-slop rules copied from hearth), and
+// the marks of a generated look (look.ts).
 // Loaded only when a build is checked: TypeScript is large.
 
-/** The app's files by path, with its installed packages under node_modules/. */
+/** The app's files by path (its page and stylesheets too), with its installed packages under node_modules/. */
 type Sources = ReadonlyMap<string, string>
 
 const MAX_PROBLEMS = 30
@@ -49,22 +51,37 @@ const COMPILER_OPTIONS: ts.CompilerOptions = {
 const isSource = (path: string) => path.startsWith(APP_LAYOUT.sources) && /\.tsx?$/.test(path)
 
 type Checked = {
-  /** One per line; none when the code checks out. */
+  /** The code's problems, one per line; none when the code checks out. */
   problems: string[]
-  /** Sources whose problems could be fixed without a decision (spacing), as fixed. */
+  /** The look's problems, in the sources as fixed. */
+  look: LookProblem[]
+  /** Sources whose problems could be fixed without a decision (spacing, dashes), as fixed. */
   fixed: Map<string, string>
 }
 
 export async function check(sources: Sources): Promise<Checked> {
   const lint = lintErrors(sources)
   const problems = [...(await typeErrors(sources)), ...lint.problems]
+  const fixed = new Map(lint.fixed)
+
+  // Look fixes keep every line where it was, so the lint's line numbers still hold.
+  for (const [path, text] of sources) {
+    if (!isSource(path) || !path.endsWith(".tsx")) continue
+    const before = fixed.get(path) ?? text
+    const after = fixLook(before)
+
+    if (after !== before) fixed.set(path, after)
+  }
+
+  const appFiles = new Map([...sources].flatMap(([path, text]) => (path.startsWith("node_modules/") ? [] : [[path, fixed.get(path) ?? text] as const])))
 
   return {
     problems:
       problems.length > MAX_PROBLEMS
         ? [...problems.slice(0, MAX_PROBLEMS), `…and ${problems.length - MAX_PROBLEMS} more.`]
         : problems,
-    fixed: lint.fixed,
+    look: lookProblems(appFiles),
+    fixed,
   }
 }
 
@@ -153,7 +170,7 @@ const LINT_CONFIG: Linter.Config[] = [
   },
 ]
 
-function lintErrors(sources: Sources): Checked {
+function lintErrors(sources: Sources): Omit<Checked, "look"> {
   const problems: string[] = []
   const fixed = new Map<string, string>()
 

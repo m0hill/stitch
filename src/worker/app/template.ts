@@ -1,9 +1,11 @@
+import { themeHead, type Theme } from "../direction"
 import { DATABASE_TYPE } from "./database"
 import { APP_LAYOUT } from "./layout"
 
-// What every app starts as: a React page, styled with Tailwind, and a small Hono server. src/lib
-// holds what the checker's rules (no useState, no effects) point the agent to.
-export const TEMPLATE = {
+// What every app starts as: a React page, styled with Tailwind in the theme dealt to it, and a
+// small Hono server. src/lib holds what the checker's rules (no useState, no effects) point the
+// agent to.
+export const appTemplate = (theme: Theme) => ({
   "package.json": `${JSON.stringify(
     {
       private: true,
@@ -22,6 +24,7 @@ export const TEMPLATE = {
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>My app</title>
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.16"></script>
+    ${themeHead(theme)}
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
@@ -42,7 +45,7 @@ createRoot(document.getElementById("root")!).render(<App />)
 
   [APP_LAYOUT.main]: `export function App() {
   return (
-    <main className="grid min-h-screen place-items-center bg-stone-50 text-stone-400">
+    <main className="grid min-h-screen place-items-center bg-paper text-muted">
       <p>Your app will appear here.</p>
     </main>
   )
@@ -224,4 +227,4 @@ app.get("/api/health", (c) => c.json({ ok: true }))
 
 export default app
 `,
-} satisfies Record<string, string>
+}) satisfies Record<string, string>
