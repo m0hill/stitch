@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react"
 import { openSocket, takeEarlySocket } from "../early-socket"
 import {
   appFilesResponse,
@@ -27,92 +27,158 @@ export function startProject(text: string, images: Attachment[], settings: Setti
   return id
 }
 
-export function useProject(id: string) {
-  const [project, setProject] = useState<ProjectState>()
-  const [connected, setConnected] = useState(false)
-  const socket = useRef<WebSocket | null>(null)
-  const queue = useRef<string[]>([])
+/**
+ * The builder's link to its project: connecting (until the project's first state arrives) → live → waiting to
+ * reconnect after the socket closes → connecting again; deleted when the project is deleted, for good. While
+ * connecting or waiting, `last` is the state heard before, now possibly out of date.
+ */
+export type Link =
+  | { state: "connecting"; attempt: number; last: ProjectState | undefined }
+  | { state: "live"; project: ProjectState }
+  | { state: "waiting"; attempt: number; last: ProjectState | undefined }
+  | { state: "deleted" }
 
-  const send = useCallback((message: ClientMessage) => {
-    const text = JSON.stringify(message)
+type LinkEvent = { type: "state"; project: ProjectState } | { type: "closed"; deleted: boolean } | { type: "retry" }
 
-    if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(text)
-    else queue.current.push(text)
-  }, [])
+function next(link: Link, event: LinkEvent): Link {
+  if (link.state === "deleted") return link
 
-  useEffect(() => {
-    const first = firstMessages.get(id)
+  switch (event.type) {
+    case "state":
+      return { state: "live", project: event.project }
+    case "closed":
+      if (event.deleted) return { state: "deleted" }
+
+      // Retrying counts up until a state arrives, so a server that accepts and then closes backs off too.
+      return link.state === "live"
+        ? { state: "waiting", attempt: 1, last: link.project }
+        : { state: "waiting", attempt: link.state === "waiting" ? link.attempt : link.attempt + 1, last: link.last }
+    case "retry":
+      return link.state === "waiting" ? { state: "connecting", attempt: link.attempt, last: link.last } : link
+  }
+}
+
+export const lastState = (link: Link): ProjectState | undefined =>
+  link.state === "live" ? link.project : link.state === "deleted" ? undefined : link.last
+
+const isDeleted = (event: CloseEvent) => event.code === SOCKET_DELETED.code && event.reason === SOCKET_DELETED.reason
+
+class ProjectConnection {
+  readonly #id: string
+  #link: Link = { state: "connecting", attempt: 0, last: undefined }
+  readonly #listeners = new Set<() => void>()
+  // Prompts, settings and look answers wait here for the socket to open (the server may still be waiting on a look);
+  // stop and continue only make sense while live.
+  #queue: string[] = []
+  #socket: WebSocket | undefined
+  #timer: ReturnType<typeof setTimeout> | undefined
+
+  constructor(id: string) {
+    this.#id = id
+  }
+
+  readonly get = (): Link => this.#link
+
+  readonly subscribe = (listener: () => void) => {
+    this.#listeners.add(listener)
+
+    return () => this.#listeners.delete(listener)
+  }
+
+  start(): void {
+    const first = firstMessages.get(this.#id)
 
     if (first !== undefined) {
-      firstMessages.delete(id)
-      queue.current = first.map((message) => JSON.stringify(message))
+      firstMessages.delete(this.#id)
+      this.#queue.push(...first.map((message) => JSON.stringify(message)))
     }
 
-    let closed = false
-    let attempt = 0
-    let timer: ReturnType<typeof setTimeout> | undefined
+    this.#connect()
+  }
 
-    const receive = (data: string) => {
-      if (closed) return
-      const message = parseServerMessage(data)
+  stop(): void {
+    clearTimeout(this.#timer)
+    const ws = this.#socket
+    this.#socket = undefined
 
-      if (message === undefined) return reloadOutdated()
+    if (ws === undefined) return
+    ws.onopen = null
+    ws.onmessage = null
+    ws.onclose = null
+    ws.close()
+  }
 
-      if (message.type === "state") return setProject(message)
-      void lookAtApp(id, message).then((looked) => {
-        if (!closed) send({ type: "looked", id: message.id, looked })
-      })
+  readonly send = (message: ClientMessage): void => {
+    const text = JSON.stringify(message)
+    const open = this.#socket?.readyState === WebSocket.OPEN
+
+    if (message.type === "prompt" || message.type === "settings" || message.type === "looked") {
+      if (open) this.#socket?.send(text)
+      else if (this.#link.state !== "deleted") this.#queue.push(text)
+    } else if (open && this.#link.state === "live") {
+      this.#socket?.send(text)
+    }
+  }
+
+  #dispatch(event: LinkEvent): void {
+    this.#link = next(this.#link, event)
+
+    for (const listener of this.#listeners) listener()
+  }
+
+  #connect(): void {
+    const early = takeEarlySocket(this.#id)
+    const ws = early?.ws ?? openSocket(paths.socket(this.#id))
+    this.#socket = ws
+
+    const opened = () => {
+      for (const message of this.#queue.splice(0)) ws.send(message)
     }
 
-    const connect = () => {
-      const early = takeEarlySocket(id)
-      const ws = early?.ws ?? openSocket(paths.socket(id))
-      socket.current = ws
+    ws.onopen = opened
+    ws.onmessage = (event: MessageEvent<string>) => this.#receive(event.data)
+    ws.onclose = (event) => this.#closed(event)
 
-      const opened = () => {
-        attempt = 0
-        setConnected(true)
+    if (ws.readyState === WebSocket.OPEN) opened()
 
-        for (const message of queue.current.splice(0)) ws.send(message)
-      }
+    for (const data of early?.messages ?? []) this.#receive(data)
+  }
 
-      ws.onopen = opened
-      ws.onmessage = (event: MessageEvent<string>) => receive(event.data)
+  #closed(event: CloseEvent): void {
+    this.#socket = undefined
+    this.#dispatch({ type: "closed", deleted: isDeleted(event) })
+    const link = this.#link
 
-      if (ws.readyState === WebSocket.OPEN) opened()
+    if (link.state !== "waiting") return
+    this.#timer = setTimeout(() => {
+      this.#dispatch({ type: "retry" })
+      this.#connect()
+    }, Math.min(500 * 2 ** link.attempt, 8000))
+  }
 
-      for (const data of early?.messages ?? []) receive(data)
+  #receive(data: string): void {
+    const message = parseServerMessage(data)
 
-      ws.onclose = (event) => {
-        if (closed) return
-        setConnected(false)
+    if (message === undefined) return reloadOutdated()
 
-        if (event.code === SOCKET_DELETED.code && event.reason === SOCKET_DELETED.reason) return
-        attempt += 1
-        timer = setTimeout(connect, Math.min(500 * 2 ** attempt, 8000))
-      }
-    }
+    if (message.type === "state") return this.#dispatch({ type: "state", project: message })
+    void lookAtApp(this.#id, message).then((looked) => this.send({ type: "looked", id: message.id, looked }))
+  }
+}
 
-    connect()
+export function useProject(id: string) {
+  const [connection] = useState(() => new ProjectConnection(id))
 
-    return () => {
-      closed = true
-      clearTimeout(timer)
-      const ws = socket.current
-      socket.current = null
+  useEffect(() => {
+    connection.start()
 
-      if (ws !== null) {
-        ws.onopen = null
-        ws.onmessage = null
-        ws.onclose = null
-        ws.close()
-      }
-    }
-  }, [id, send])
+    return () => connection.stop()
+  }, [connection])
+
+  const { send } = connection
 
   return {
-    project,
-    connected,
+    link: useSyncExternalStore(connection.subscribe, connection.get),
     prompt: useCallback((text: string, images: Attachment[]) => send({ type: "prompt", text, images }), [send]),
     stop: useCallback(() => send({ type: "stop" }), [send]),
     continueRun: useCallback(() => send({ type: "continue" }), [send]),

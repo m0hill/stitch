@@ -36,12 +36,12 @@ function lookReport(look: readonly LookProblem[], told: Set<string>): string[] {
 async function report(builder: AppBuilder, fs: SqliteFs, loader: WorkerLoader, told: Set<string>): Promise<string> {
   const build = await builder.build()
 
-  if (!build.ok) return `The app doesn't build now (fine if files it needs are still to come):\n${build.error}`
+  if (build.kind !== "built") return `The app doesn't build now (fine if files it needs are still to come):\n${build.error}`
   const loaded = await builder.checkSources()
 
-  if (!loaded.ok) {
-    return loaded.lasting ? `The app builds, but its code can't be checked: ${loaded.error}` : "The app builds; its code couldn't be checked just now."
-  }
+  if (loaded.kind === "broken") return `The app builds, but its code can't be checked: ${loaded.error}`
+
+  if (loaded.kind === "unavailable") return "The app builds; its code couldn't be checked just now."
 
   // Imported only to check, so a project that just serves never loads the checker's 2 MB of code.
   const { loadChecker } = await import("./app/checker/load")

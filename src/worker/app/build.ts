@@ -7,7 +7,12 @@ import { folderOf, importsOf, isBuiltIn, normalize, relativePath, rewrite, stati
 import { PackageError, Packages, VENDOR, type Manifest, type Mode } from "./packages/packages"
 import type { Side } from "./packages/prebuilt"
 
-export type Build = ({ ok: true } & AppBuild) | { ok: false; error: string; lasting: boolean }
+// A failure is broken (the app's code must change) or unavailable (a fetch or a limit failed; trying again may work).
+type Failure = { kind: "broken"; error: string } | { kind: "unavailable"; error: string }
+
+export type Build = ({ kind: "built" } & AppBuild) | Failure
+
+export type Sources = { kind: "loaded"; sources: Map<string, string> } | Failure
 
 export type AppBuild = {
   version: string
@@ -61,23 +66,18 @@ export class AppBuilder {
     const last = this.#last
     const build = await last.build
 
-    if (!build.ok && !build.lasting && this.#last === last) this.#last = undefined
+    if (build.kind === "unavailable" && this.#last === last) this.#last = undefined
 
     return build
   }
 
-  async checkSources(): Promise<{ ok: true; sources: Map<string, string> } | { ok: false; error: string; lasting: boolean }> {
+  async checkSources(): Promise<Sources> {
     try {
       const { texts } = await this.#files()
 
-      return { ok: true, sources: new Map([...texts, ...(await this.#packages.types(manifestOf(texts)))]) }
+      return { kind: "loaded", sources: new Map([...texts, ...(await this.#packages.types(manifestOf(texts)))]) }
     } catch (error) {
-      const lasting = error instanceof BuildError || error instanceof PackageError
-
-      if (!lasting) console.error(error)
-      const message = error instanceof Error ? error.message : String(error)
-
-      return { ok: false, error: message, lasting }
+      return failure(error instanceof Error ? error : new Error(String(error)))
     }
   }
 
@@ -113,14 +113,11 @@ export class AppBuilder {
       const main = outputPath(APP_LAYOUT.server)
       const modules = Object.fromEntries(server)
 
-      return { ok: true, version, page: served, server: { version: await digest(modules), mainModule: main, modules } }
+      return { kind: "built", version, page: served, server: { version: await digest(modules), mainModule: main, modules } }
     } catch (error) {
-      const lasting = error instanceof BuildError || error instanceof PackageError
+      const failed = failure(error instanceof Error ? error : new Error(String(error)), "The app couldn't be built just now: ")
 
-      if (!lasting) console.error(error)
-      const message = error instanceof Error ? error.message : String(error)
-
-      return { ok: false, error: (lasting ? message : `The app couldn't be built just now: ${message}`).slice(0, MAX_ERROR), lasting }
+      return { ...failed, error: failed.error.slice(0, MAX_ERROR) }
     }
   }
 
@@ -301,6 +298,15 @@ function loadedWith(modules: ReadonlyMap<string, string>, entry: string): string
   }
 
   return [...found]
+}
+
+function failure(error: Error, unavailablePrefix = ""): Failure {
+  const { message } = error
+
+  if (error instanceof BuildError || error instanceof PackageError) return { kind: "broken", error: message }
+  console.error(error)
+
+  return { kind: "unavailable", error: unavailablePrefix + message }
 }
 
 export function brokenPage(error: string): string {

@@ -131,10 +131,13 @@ export type FinishSignIn = Static<typeof FinishSignInSchema>
 
 export const finishSignIns = compile(FinishSignInSchema)
 
-const ChatGptStateSchema = obj({
-  connected: bool(),
-  signIn: opt(obj({ url: opt(str()), error: opt(str()) })),
-})
+// Signed out → signing in (ChatGPT's page is open, the paste is awaited) → connected. A failed sign-in goes back to
+// signed out with its error; a bad paste stays signing in with its error.
+const ChatGptStateSchema = union([
+  obj({ status: lit("connected") }),
+  obj({ status: lit("signedOut"), error: opt(str()) }),
+  obj({ status: lit("signingIn"), url: str(), error: opt(str()) }),
+])
 
 export type ChatGptState = Static<typeof ChatGptStateSchema>
 
@@ -266,13 +269,17 @@ const ChatItemSchema = union([
 
 export type ChatItem = Static<typeof ChatItemSchema>
 
-const ChatStateSchema = obj({
-  items: arr(ChatItemSchema),
-  busy: bool(),
-  retrying: bool(),
-  ended: opt(union([obj({ stopped: lit(true) }), obj({ stopped: lit(false), detail: opt(str()) })])),
-  doing: opt(StepSchema),
-})
+// What the builder is doing now: working, or idle after its last run (which may have been stopped or have failed).
+const RunSchema = union([
+  obj({ state: lit("idle") }),
+  obj({ state: lit("working"), activity: union([obj({ kind: lit("thinking") }), obj({ kind: lit("step"), step: StepSchema }), obj({ kind: lit("retrying") })]) }),
+  obj({ state: lit("stopped") }),
+  obj({ state: lit("failed"), detail: opt(str()) }),
+])
+
+export type Run = Static<typeof RunSchema>
+
+const ChatStateSchema = obj({ items: arr(ChatItemSchema), run: RunSchema })
 
 export type ChatState = Static<typeof ChatStateSchema>
 

@@ -74,13 +74,13 @@ const number = (index: number) => String(index + 1).padStart(2, "0")
 
 function Home() {
   const navigate = useNavigate()
-  const { apps, failed, refresh, remove } = useApps()
+  const { apps, failed, deleteFailed, refresh, remove } = useApps()
   const [draft, setDraft] = useState(EMPTY_DRAFT)
   const [settings, setSettings] = useState<Settings>()
   const hello = useGreeting().split(" ")
   const chatgpt = useChatGpt()
-  const connected = chatgpt.state?.connected === true
-  const disconnected = chatgpt.state?.connected === false
+  const auth = chatgpt.state
+  const connected = auth.status === "connected"
 
   const start = ({ text, images }: Draft) => {
     void navigate({ to: "/project/$id", params: { id: startProject(text, images, settings) } })
@@ -117,8 +117,17 @@ function Home() {
             </span>
           </h1>
 
-          {disconnected && chatgpt.state !== undefined && (
-            <ConnectChatGpt state={chatgpt.state} onSignIn={chatgpt.signIn} onFinish={chatgpt.finish} />
+          {(auth.status === "signedOut" || auth.status === "signingIn") && (
+            <ConnectChatGpt state={auth} onSignIn={chatgpt.signIn} onFinish={chatgpt.finish} />
+          )}
+
+          {auth.status === "unreachable" && (
+            <p className="mb-8 text-muted">
+              Couldn't check your ChatGPT connection.{" "}
+              <button type="button" onClick={() => void chatgpt.check()} className="link cursor-pointer font-medium text-foreground">
+                Try again
+              </button>
+            </p>
           )}
 
           <div className="max-w-2xl" style={inkStyle("pink")}>
@@ -129,7 +138,7 @@ function Home() {
               draft={draft}
               onChange={setDraft}
               placeholder={
-                disconnected
+                auth.status === "signedOut" || auth.status === "signingIn"
                   ? "Connect ChatGPT above to start building."
                   : "Describe an app in plain words: a to-do list that sorts tasks by how urgent they are…"
               }
@@ -156,11 +165,13 @@ function Home() {
         {failed && (
           <p className="mt-24 text-muted sm:mt-32">
             Couldn't load your apps.{" "}
-            <button type="button" onClick={refresh} className="link cursor-pointer font-medium text-foreground">
+            <button type="button" onClick={() => void refresh()} className="link cursor-pointer font-medium text-foreground">
               Try again
             </button>
           </p>
         )}
+
+        {deleteFailed !== undefined && <p className="mt-24 text-muted sm:mt-32">Couldn't delete “{deleteFailed}”. Try again.</p>}
 
         {apps.length > 0 && (
           <section aria-label="Your apps" className="mt-24 sm:mt-32">
@@ -195,7 +206,7 @@ function Home() {
                     type="button"
                     aria-label={`Delete ${shownTitle(recent.title)}`}
                     onClick={() => {
-                      if (confirm(`Delete “${shownTitle(recent.title)}”? Its chat, code, data and published copy go for good.`)) void remove(recent.id)
+                      if (confirm(`Delete “${shownTitle(recent.title)}”? Its chat, code, data and published copy go for good.`)) void remove(recent)
                     }}
                     className={`${iconButtonClass("plain", "sm")} absolute top-0 right-0 text-subtle can-hover:opacity-0 can-hover:group-hover:opacity-100 focus-visible:opacity-100`}
                   >

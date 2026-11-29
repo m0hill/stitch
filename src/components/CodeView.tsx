@@ -1,9 +1,10 @@
 import { File } from "@pierre/diffs/react"
 import { FileTree, useFileTree } from "@pierre/trees/react"
 import { ChevronDown } from "lucide-react"
-import { useEffect, useState, type CSSProperties } from "react"
+import { useCallback, useEffect, useState, type CSSProperties } from "react"
 import { appFiles } from "../lib/project"
-import { paths, type AppFiles } from "../protocol"
+import { latest, useRemote } from "../lib/remote"
+import { paths } from "../protocol"
 import { useTheme } from "./Theme"
 
 // FileTree renders inside a shadow root; these CSS variables forward the page theme into it.
@@ -17,9 +18,8 @@ const TREE_COLORS: CSSProperties = {
 }
 
 export function CodeView({ id, version }: { id: string; version: string }) {
-  const [data, setData] = useState<AppFiles>()
-  const [failed, setFailed] = useState(false)
-  const [retry, setRetry] = useState(0)
+  const { remote, refresh } = useRemote(useCallback(() => appFiles(id), [id]))
+  const data = latest(remote)
   const [selected, setSelected] = useState<string>()
   const [browsing, setBrowsing] = useState(false)
   const theme = useTheme()
@@ -38,34 +38,24 @@ export function CodeView({ id, version }: { id: string; version: string }) {
   })
 
   useEffect(() => {
-    let current = true
-    appFiles(id).then(
-      (loaded) => {
-        if (!current) return
-        setData(loaded)
-        setFailed(false)
-        model.resetPaths(loaded.files.map((file) => file.path))
+    void refresh()
+  }, [version, refresh])
 
-        if (model.getSelectedPaths().length === 0) model.getItem(loaded.main)?.select()
-      },
-      () => {
-        if (current) setFailed(true)
-      },
-    )
+  useEffect(() => {
+    if (data === undefined) return
+    model.resetPaths(data.files.map((file) => file.path))
 
-    return () => {
-      current = false
-    }
-  }, [id, version, retry, model])
+    if (model.getSelectedPaths().length === 0) model.getItem(data.main)?.select()
+  }, [data, model])
 
   const retryButton = (
-    <button type="button" onClick={() => setRetry((n) => n + 1)} className="link cursor-pointer font-medium text-foreground">
+    <button type="button" onClick={() => void refresh()} className="link cursor-pointer font-medium text-foreground">
       Try again
     </button>
   )
 
   if (data === undefined) {
-    return failed ? (
+    return remote.status === "failed" ? (
       <div className="grid size-full place-items-center text-muted">
         <p>Couldn't load the code. {retryButton}</p>
       </div>
@@ -98,7 +88,7 @@ export function CodeView({ id, version }: { id: string; version: string }) {
         <FileTree model={model} style={TREE_COLORS} className="size-full" />
       </div>
       <div className={`scrollbar-thin min-h-0 min-w-0 flex-1 overflow-auto ${browsing ? "max-sm:hidden" : ""}`}>
-        {failed && <p className="border-b border-border px-4 py-2 text-sm text-muted">Couldn't load the latest code: this may be out of date. {retryButton}</p>}
+        {remote.status === "failed" && <p className="border-b border-border px-4 py-2 text-sm text-muted">Couldn't load the latest code: this may be out of date. {retryButton}</p>}
         {file.kind === "text" ? (
           <File
             file={{ name: file.path, contents: file.text }}

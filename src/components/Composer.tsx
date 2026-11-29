@@ -17,6 +17,7 @@ type Props = {
   autoFocus?: boolean
   size?: "large" | "regular"
   onSubmit: (draft: Draft) => void
+  // Without it a busy composer's Stop button is disabled.
   onStop?: () => void
   extra?: ReactNode
 }
@@ -212,7 +213,7 @@ export function Composer({
             style={{ gridArea: "send" }}
             aria-label={busy ? "Stop" : "Send"}
             title={busy ? "Stop" : "Send"}
-            disabled={!busy && !canSend}
+            disabled={busy ? onStop === undefined : !canSend}
             className={iconButtonClass(busy ? "neutral" : "ink")}
           >
             {busy ? <Square className="size-3.5 fill-current" /> : <ArrowUp className="size-5" strokeWidth={2.4} />}

@@ -9,10 +9,11 @@ import {
   type EntryRecord,
   type ConversationDocToken,
   type JsonObject,
+  type LiveState,
 } from "@earendil-works/pi-durable"
 import type { Context } from "@earendil-works/chord/context"
 import type { ImageContent, TextContent, ThinkingContent, ToolCall } from "@earendil-works/pi-ai"
-import type { ChatItem, ChatState, Step } from "../protocol"
+import type { ChatItem, ChatState, Run, Step } from "../protocol"
 import { stepOf } from "./tools"
 
 type Content = string | (TextContent | ImageContent | ThinkingContent | ToolCall)[]
@@ -43,6 +44,22 @@ export const viewDoc = <T extends JsonObject>(view: ConversationView, token: Con
   // SAFETY: pi-durable keys view.docs by each token's definition.kind.
   view.docs[token.definition.kind] as T | undefined
 
+function runOf(live: LiveState | undefined): Run {
+  if (live?.run !== undefined) {
+    if (live.generation?.retry !== undefined) return { state: "working", activity: { kind: "retrying" } }
+    const partial = live.generation?.message
+    const step = partial === undefined ? undefined : stepsOf(partial.content).at(-1)
+
+    return { state: "working", activity: step === undefined ? { kind: "thinking" } : { kind: "step", step } }
+  }
+
+  const failure = live?.runFailure
+
+  if (failure === undefined) return { state: "idle" }
+
+  return failure.reason === "aborted" ? { state: "stopped" } : { state: "failed", detail: failure.detail }
+}
+
 export class ChatHistory {
   readonly #root: Conversation
   readonly #items: ChatItem[] = []
@@ -66,10 +83,8 @@ export class ChatHistory {
 
     this.#add(view.entries)
     const live = viewDoc(view, LiveDoc)
-    const busy = live?.run !== undefined
     const partial = live?.generation?.message
     const streamed = partial === undefined ? "" : textOf(partial.content)
-    const failure = busy ? undefined : live?.runFailure
     const inbox = viewDoc(view, InboxDoc)
 
     const queued = (inbox?.items ?? []).flatMap((item): ChatItem[] =>
@@ -84,15 +99,7 @@ export class ChatHistory {
         ...(streamed === "" ? [] : [{ kind: "builder", key: "live", text: streamed, live: true } satisfies ChatItem]),
         ...queued,
       ],
-      busy,
-      retrying: live?.generation?.retry !== undefined,
-      doing: partial === undefined ? undefined : stepsOf(partial.content).at(-1),
-      ended:
-        failure === undefined
-          ? undefined
-          : failure.reason === "aborted"
-            ? { stopped: true }
-            : { stopped: false, detail: failure.detail },
+      run: runOf(live),
     }
   }
 

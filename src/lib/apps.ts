@@ -1,33 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from "react"
-import { fetchJson, fetchRefusal } from "./http"
+import { useCallback, useEffect, useState } from "react"
 import { appEntries, paths, type AppEntry } from "../protocol"
+import { fetchJson, fetchRefusal } from "./http"
+import { latest, useRemote } from "./remote"
+
+const loadApps = () => fetchJson(paths.projects, appEntries)
 
 export function useApps() {
-  const [apps, setApps] = useState<AppEntry[]>([])
-  const [failed, setFailed] = useState(false)
-  const requestId = useRef(0)
-
-  const refresh = useCallback(() => {
-    const id = ++requestId.current
-
-    fetchJson(paths.projects, appEntries)
-      .then((loaded) => {
-        if (requestId.current !== id) return
-        setApps(loaded)
-        setFailed(false)
-      })
-      .catch((error) => {
-        if (requestId.current !== id) return
-        console.error(error)
-        setFailed(true)
-      })
-  }, [])
+  const { remote, refresh } = useRemote(loadApps)
+  // Apps being deleted or deleted: hidden, so a list loaded meanwhile can't bring them back. A failed delete shows the
+  // app again.
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set())
+  const [deleteFailed, setDeleteFailed] = useState<string>()
 
   useEffect(() => {
-    refresh()
+    void refresh()
 
     const onVisible = () => {
-      if (document.visibilityState === "visible") refresh()
+      if (document.visibilityState === "visible") void refresh()
     }
 
     document.addEventListener("visibilitychange", onVisible)
@@ -35,22 +24,41 @@ export function useApps() {
     return () => document.removeEventListener("visibilitychange", onVisible)
   }, [refresh])
 
-  const remove = async (id: string) => {
-    requestId.current += 1
-    setApps((current) => current.filter((app) => app.id !== id))
+  const remove = useCallback(
+    async (app: AppEntry) => {
+      setHidden((current) => new Set(current).add(app.id))
+      setDeleteFailed(undefined)
+      let refusal
 
-    try {
-      const refusal = await fetchRefusal(paths.project(id), { method: "DELETE" })
+      try {
+        refusal = await fetchRefusal(paths.project(app.id), { method: "DELETE" })
+      } catch (error) {
+        refusal = String(error)
+      }
 
-      if (refusal !== undefined) console.error(`Deleting ${id}: ${refusal}`)
-    } catch (error) {
-      console.error(error)
-    } finally {
-      refresh()
-    }
+      if (refusal !== undefined) {
+        console.error(`Deleting ${app.id}: ${refusal}`)
+        setDeleteFailed(shownTitle(app.title))
+        setHidden((current) => {
+          const rest = new Set(current)
+          rest.delete(app.id)
+
+          return rest
+        })
+      }
+
+      void refresh()
+    },
+    [refresh],
+  )
+
+  return {
+    apps: (latest(remote) ?? []).filter((app) => !hidden.has(app.id)),
+    failed: remote.status === "failed",
+    deleteFailed,
+    refresh,
+    remove,
   }
-
-  return { apps, failed, refresh, remove }
 }
 
 export const shownTitle = (title: string) => (title === "" ? "Untitled app" : title)

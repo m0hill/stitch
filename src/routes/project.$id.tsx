@@ -9,9 +9,9 @@ import { Publish } from "../components/Publish"
 import { ThemeToggle } from "../components/Theme"
 import { iconButtonClass } from "../components/ui"
 import { shownTitle } from "../lib/apps"
-import { useProject } from "../lib/project"
+import { lastState, useProject } from "../lib/project"
 import { voiceStyle } from "../lib/voice"
-import { paths, type ChatState, type LookDevice } from "../protocol"
+import { paths, type LookDevice } from "../protocol"
 
 export const Route = createFileRoute("/project/$id")({
   ssr: false,
@@ -23,8 +23,6 @@ function BuilderPage() {
 
   return <Builder key={id} id={id} />
 }
-
-const NO_CHAT: ChatState = { items: [], busy: false, retrying: false }
 
 type Pane = "preview" | "code"
 
@@ -72,7 +70,8 @@ function IconButton({ label, onClick, href, children }: { label: string; onClick
 }
 
 function Builder({ id }: { id: string }) {
-  const { project, connected, prompt, stop, continueRun, configure } = useProject(id)
+  const { link, prompt, stop, continueRun, configure } = useProject(id)
+  const project = lastState(link)
   const chatgpt = useChatGpt()
   const [pane, setPane] = useState<Pane>("preview")
   const [codeStarted, setCodeStarted] = useState(false)
@@ -97,6 +96,19 @@ function Builder({ id }: { id: string }) {
       document.title = "Stitch"
     }
   }, [title])
+
+  if (link.state === "deleted") {
+    return (
+      <div className="grid h-dvh place-items-center px-4 text-center">
+        <div className="flex flex-col items-center gap-3">
+          <p className="text-xl">This app was deleted.</p>
+          <Link to="/" className="link font-medium">
+            Back to your apps
+          </Link>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="flex h-dvh flex-col md:flex-row" style={voiceStyle(id)}>
@@ -128,11 +140,11 @@ function Builder({ id }: { id: string }) {
           <div className="min-h-0 w-full">
             <Chat
               projectId={id}
-              chat={project?.chat ?? NO_CHAT}
+              chat={project?.chat}
+              connection={link.state}
               settings={project?.settings}
               onSettings={configure}
-              connected={connected}
-              ready={chatgpt.state?.connected !== false}
+              ready={chatgpt.state.status !== "signedOut" && chatgpt.state.status !== "signingIn"}
               onPrompt={(draft) => prompt(draft.text, draft.images)}
               onStop={stop}
               onContinue={continueRun}
@@ -172,7 +184,7 @@ function Builder({ id }: { id: string }) {
           <IconButton label="Open in a new tab" href={paths.preview(id)}>
             <ExternalLink className="size-[18px]" />
           </IconButton>
-          {connected && project !== undefined && <Publish id={id} title={title} sites={project.sites} published={project.published} />}
+          {project !== undefined && <Publish id={id} title={title} sites={project.sites} published={project.published} />}
         </div>
 
         <div className="min-h-0 flex-1 px-3 pb-3 sm:px-4 sm:pb-4">
@@ -187,7 +199,7 @@ function Builder({ id }: { id: string }) {
               version={project?.version}
               device={device}
               reloadKey={reloadKey}
-              busy={project?.chat.busy ?? false}
+              busy={project?.chat.run.state === "working"}
               onFix={(error) => prompt(`The app shows this error. Please fix it.\n\n${error}`, [])}
               onReady={startCode}
             />

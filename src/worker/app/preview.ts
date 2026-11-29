@@ -20,7 +20,7 @@ function decodePath(path: string): string | undefined {
 export async function serveApp(app: App, request: Request, path: string): Promise<Response> {
   const { build } = app
 
-  if (!build.ok) {
+  if (build.kind !== "built") {
     return new Response(brokenPage(build.error), {
       status: 503,
       headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },

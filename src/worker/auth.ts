@@ -166,39 +166,48 @@ export class AuthDO extends DurableObject<Env> {
   }
 
   async state(): Promise<ChatGptState> {
-    if ((await this.read(PROVIDER)) !== undefined) return { connected: true }
+    if ((await this.read(PROVIDER)) !== undefined) return { status: "connected" }
     const pending = await this.#pending()
 
-    return { connected: false, signIn: pending === undefined ? undefined : { url: pending.url } }
+    return pending === undefined ? { status: "signedOut" } : { status: "signingIn", url: pending.url }
   }
 
+  // Sign-ins take turns with credential writes, so a double click can't replace the sign-in whose
+  // address is being pasted, and two pastes of one address can't both spend its code.
   async signIn(): Promise<ChatGptState> {
-    if ((await this.#pending()) === undefined) await this.ctx.storage.put(PENDING_KEY, await startSignIn(await this.#device()))
+    return await this.#writes.take(async () => {
+      if ((await this.#pending()) === undefined) await this.ctx.storage.put(PENDING_KEY, await startSignIn(await this.#device()))
 
-    return await this.state()
+      return await this.state()
+    })
   }
 
   async finishSignIn(address: string): Promise<ChatGptState> {
-    const pending = await this.#pending()
+    return await this.#writes.take(async () => {
+      if ((await this.read(PROVIDER)) !== undefined) return { status: "connected" }
+      const pending = await this.#pending()
 
-    if (pending === undefined) return { connected: false, signIn: { error: "That sign-in has expired. Start again." } }
+      if (pending === undefined) {
+        await this.ctx.storage.delete(PENDING_KEY)
 
-    try {
-      const credential = await finish(pending, address)
-      await this.#writes.take(async () => {
+        return { status: "signedOut", error: "That sign-in has expired. Start again." }
+      }
+
+      try {
+        const credential = await finish(pending, address)
         await this.ctx.storage.put(KEY, { ...(await this.#load()), [PROVIDER]: credential })
         await this.ctx.storage.delete(PENDING_KEY)
-      })
 
-      return { connected: true }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
+        return { status: "connected" }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
 
-      if (error instanceof BadPaste) return { connected: false, signIn: { url: pending.url, error: message } }
-      await this.ctx.storage.delete(PENDING_KEY)
+        if (error instanceof BadPaste) return { status: "signingIn", url: pending.url, error: message }
+        await this.ctx.storage.delete(PENDING_KEY)
 
-      return { connected: false, signIn: { error: message } }
-    }
+        return { status: "signedOut", error: message }
+      }
+    })
   }
 }
 

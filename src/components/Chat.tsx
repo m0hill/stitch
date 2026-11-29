@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react"
 import { ChevronRight } from "lucide-react"
 import { inkAt, inkStyle } from "../lib/voice"
 import { STEPS } from "../steps"
-import { paths, type ChatItem, type ChatState, type Settings, type Step } from "../protocol"
+import type { Link } from "../lib/project"
+import { paths, type ChatItem, type ChatState, type Run, type Settings, type Step } from "../protocol"
 import { Composer, EMPTY_DRAFT, type Draft } from "./Composer"
 import { ModelPicker } from "./ModelPicker"
 import { buttonClass } from "./ui"
@@ -62,7 +63,7 @@ const DOING = [
   "Daydreaming",
 ]
 
-function Working({ retrying, step }: { retrying: boolean; step: Step | undefined }) {
+function Working({ activity }: { activity: Extract<Run, { state: "working" }>["activity"] }) {
   const [index, setIndex] = useState(() => Math.floor(Math.random() * DOING.length))
 
   useEffect(() => {
@@ -71,7 +72,8 @@ function Working({ retrying, step }: { retrying: boolean; step: Step | undefined
     return () => clearInterval(timer)
   }, [])
 
-  const words = retrying ? "Lost the thread, trying again" : step === undefined ? DOING[index] : STEPS[step.action].doing(step.target)
+  const words =
+    activity.kind === "retrying" ? "Lost the thread, trying again" : activity.kind === "step" ? STEPS[activity.step.action].doing(activity.step.target) : DOING[index]
 
   return (
     <p style={inkStyle(inkAt(index))} className="flex items-center gap-2.5 text-ink-text transition-colors duration-500">
@@ -146,17 +148,18 @@ function Attached({ projectId, entry, count }: { projectId: string; entry: numbe
 
 type Props = {
   projectId: string
-  chat: ChatState
+  // Undefined until the project's first state arrives.
+  chat: ChatState | undefined
+  connection: Exclude<Link["state"], "deleted">
   settings: Settings | undefined
   onSettings: (settings: Settings) => void
-  connected: boolean
   ready: boolean
   onPrompt: (draft: Draft) => void
   onStop: () => void
   onContinue: () => void
 }
 
-export function Chat({ projectId, chat, settings, onSettings, connected, ready, onPrompt, onStop, onContinue }: Props) {
+export function Chat({ projectId, chat, connection, settings, onSettings, ready, onPrompt, onStop, onContinue }: Props) {
   const scroller = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   const [draft, setDraft] = useState(EMPTY_DRAFT)
@@ -167,11 +170,14 @@ export function Chat({ projectId, chat, settings, onSettings, connected, ready, 
     if (element !== null && pinned.current) element.scrollTop = element.scrollHeight
   }, [chat])
 
-  const all = turns(chat.items)
+  const items = chat?.items ?? []
+  const run = chat?.run ?? { state: "idle" }
+  const all = turns(items)
   const last = all.at(-1)
-  const working = chat.busy && <Working retrying={chat.retrying} step={chat.doing} />
-  const empty = chat.items.length === 0 && !chat.busy
-  const done = !chat.busy && chat.ended === undefined && chat.items.at(-1)?.kind === "builder"
+  const working = run.state === "working" && <Working activity={run.activity} />
+  const empty = items.length === 0 && run.state !== "working"
+  const done = run.state === "idle" && items.at(-1)?.kind === "builder"
+  const live = connection === "live"
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -186,7 +192,11 @@ export function Chat({ projectId, chat, settings, onSettings, connected, ready, 
         {empty ? (
           <div className="grid h-full place-items-center text-center">
             <p className="text-xl text-muted">
-              {connected ? "Say what you'd like to build." : <span className="label writing-dots">Connecting</span>}
+              {chat === undefined ? (
+                <span className="label writing-dots">{connection === "waiting" ? "Reconnecting" : "Connecting"}</span>
+              ) : (
+                "Say what you'd like to build."
+              )}
             </p>
           </div>
         ) : (
@@ -210,19 +220,17 @@ export function Chat({ projectId, chat, settings, onSettings, connected, ready, 
             )}
             {last?.speaker !== "builder" && working && <BuilderTurn items={[]}>{working}</BuilderTurn>}
 
-            {chat.ended?.stopped === false && (
+            {run.state === "failed" && (
               <div className="flex animate-rise flex-col items-center gap-2 self-center rounded-[1.25rem] border border-line px-5 py-4 text-center">
                 <p className="font-semibold">Something went wrong.</p>
-                {chat.ended.detail !== undefined && (
-                  <p className="line-clamp-2 text-sm text-muted">{chat.ended.detail}</p>
-                )}
-                <button type="button" onClick={onContinue} className={`${buttonClass("neutral")} mt-1`}>
+                {run.detail !== undefined && <p className="line-clamp-2 text-sm text-muted">{run.detail}</p>}
+                <button type="button" onClick={onContinue} disabled={!live} className={`${buttonClass("neutral")} mt-1`}>
                   Try again
                 </button>
               </div>
             )}
 
-            {chat.ended?.stopped === true && (
+            {run.state === "stopped" && (
               <p className="label flex animate-rise items-center gap-3 py-1 text-subtle before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
                 Stopped
               </p>
@@ -249,14 +257,15 @@ export function Chat({ projectId, chat, settings, onSettings, connected, ready, 
 
       <div className="px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-4">
         <div className="mx-auto max-w-2xl">
+          {connection === "waiting" && chat !== undefined && <p className="label writing-dots px-2 pb-2 text-subtle">Reconnecting</p>}
           <Composer
             draft={draft}
             onChange={setDraft}
-            placeholder={!ready ? "Connect ChatGPT on the home page to keep building." : chat.busy ? "Add a note while it works…" : "Ask for a change…"}
-            busy={chat.busy}
+            placeholder={!ready ? "Connect ChatGPT on the home page to keep building." : run.state === "working" ? "Add a note while it works…" : "Ask for a change…"}
+            busy={run.state === "working"}
             disabled={!ready}
             onSubmit={onPrompt}
-            onStop={onStop}
+            onStop={live ? onStop : undefined}
             extra={<ModelPicker settings={settings} onChange={onSettings} />}
           />
         </div>

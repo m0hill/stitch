@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useReducer, useRef, useState } from "react"
 import { LOOK, parseAppError, paths, type LookDevice } from "../protocol"
 import { buttonClass } from "./ui"
 
@@ -12,32 +12,77 @@ type Props = {
   onReady?: () => void
 }
 
+type Page = { src: string; loaded: boolean; error: string | undefined }
+
+/**
+ * The page shown, and the next one loading behind it. The next page takes over once it has loaded, unless the
+ * builder is still working and it shows an error: then it waits for the builder to finish.
+ */
+type Frames = { shown: Page; next: Page | undefined }
+
+type FramesEvent =
+  | { type: "src"; src: string }
+  | { type: "loaded"; src: string; busy: boolean }
+  | { type: "error"; src: string; message: string }
+  | { type: "busy"; busy: boolean }
+  | { type: "fixing" }
+
+const page = (src: string): Page => ({ src, loaded: false, error: undefined })
+
+const promoted = (frames: Frames, busy: boolean): Frames =>
+  frames.next?.loaded === true && (!busy || frames.next.error === undefined) ? { shown: frames.next, next: undefined } : frames
+
+const update = (frames: Frames, src: string, change: (page: Page) => Page): Frames => ({
+  shown: frames.shown.src === src ? change(frames.shown) : frames.shown,
+  next: frames.next?.src === src ? change(frames.next) : frames.next,
+})
+
+function framesAfter(frames: Frames, event: FramesEvent): Frames {
+  switch (event.type) {
+    case "src":
+      if (event.src === frames.shown.src || event.src === frames.next?.src) return frames
+
+      // Nothing has shown yet: load the newest page in place.
+      return frames.shown.loaded ? { shown: frames.shown, next: page(event.src) } : { shown: page(event.src), next: undefined }
+    case "loaded":
+      return promoted(
+        update(frames, event.src, (loaded) => ({ ...loaded, loaded: true })),
+        event.busy,
+      )
+    case "error":
+      return update(frames, event.src, (failed) => (failed.error === undefined ? { ...failed, error: event.message } : failed))
+    case "busy":
+      return promoted(frames, event.busy)
+    case "fixing":
+      return { ...frames, shown: { ...frames.shown, error: undefined } }
+  }
+}
+
 export function Preview({ id, version, device, reloadKey, busy, onFix, onReady }: Props) {
   const [firstNamed, setFirstNamed] = useState<string>()
 
   if (firstNamed === undefined && version !== undefined) setFirstNamed(version)
   const pageVersion = version === undefined || version === firstNamed ? "" : version
   const src = `${paths.preview(id)}?v=${encodeURIComponent(pageVersion)}&r=${reloadKey}`
-  const [shown, setShown] = useState<string>()
-  const [loaded, setLoaded] = useState<string>()
-  const [errors, setErrors] = useState<ReadonlyMap<string, string>>(() => new Map())
-  const errorsRef = useRef(new Map<string, string>())
-  const frames = useRef(new Map<string, HTMLIFrameElement>())
-  const readyFired = useRef(false)
+  const [frames, dispatch] = useReducer(framesAfter, src, (first) => ({ shown: page(first), next: undefined }))
+  const iframes = useRef(new Map<string, HTMLIFrameElement>())
+  const { shown, next } = frames
+  const ready = shown.loaded
 
-  if (!busy && loaded === src && shown !== src) setShown(src)
-  const visible = shown === undefined || (!busy && loaded === src) ? src : shown
-  const loading = visible !== src || loaded !== src
-  const error = visible === src ? errors.get(src) : undefined
+  useEffect(() => dispatch({ type: "src", src }), [src])
+
+  useEffect(() => dispatch({ type: "busy", busy }), [busy])
+
+  useEffect(() => {
+    if (ready) onReady?.()
+  }, [ready, onReady])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const message = parseAppError(event)
-      const page = [...frames.current].find(([, frame]) => frame.contentWindow === event.source)?.[0]
+      const source = [...iframes.current].find(([, frame]) => frame.contentWindow === event.source)?.[0]
 
-      if (message === undefined || page === undefined || errorsRef.current.has(page)) return
-      errorsRef.current.set(page, message)
-      setErrors(new Map(errorsRef.current))
+      if (message !== undefined && source !== undefined) dispatch({ type: "error", src: source, message })
     }
 
     window.addEventListener("message", onMessage)
@@ -45,20 +90,11 @@ export function Preview({ id, version, device, reloadKey, busy, onFix, onReady }
     return () => window.removeEventListener("message", onMessage)
   }, [])
 
-  const onLoad = (page: string) => {
-    if (page !== src) return
-    setLoaded(page)
-
-    if (!busy || !errorsRef.current.has(page)) setShown(page)
-
-    if (!readyFired.current) {
-      readyFired.current = true
-      onReady?.()
-    }
-  }
+  const loading = next !== undefined || !shown.loaded
+  const error = next === undefined ? shown.error : undefined
 
   // Keep the visible iframe first so React preserves its DOM node when promoting the next one (moving an iframe reloads it).
-  const pages = visible === src ? [src] : [visible, src]
+  const pages = next === undefined ? [shown] : [shown, next]
 
   return (
     <div className="relative size-full">
@@ -78,8 +114,7 @@ export function Preview({ id, version, device, reloadKey, busy, onFix, onReady }
             className={buttonClass("neutral")}
             onClick={() => {
               onFix(error)
-              errorsRef.current.delete(src)
-              setErrors(new Map(errorsRef.current))
+              dispatch({ type: "fixing" })
             }}
           >
             Ask the builder to fix it
@@ -96,18 +131,18 @@ export function Preview({ id, version, device, reloadKey, busy, onFix, onReady }
           }
           style={device === "desktop" ? undefined : { width: LOOK.devices.phone.width, height: `min(${LOOK.devices.phone.height}px, 100%)` }}
         >
-          {pages.map((page) => (
+          {pages.map(({ src: page }) => (
             <iframe
               key={page}
               ref={(element) => {
-                if (element === null) frames.current.delete(page)
-                else frames.current.set(page, element)
+                if (element === null) iframes.current.delete(page)
+                else iframes.current.set(page, element)
               }}
               src={page}
-              title={page === visible ? "App preview" : "Next app preview"}
-              aria-hidden={page !== visible}
-              onLoad={() => onLoad(page)}
-              className={`absolute inset-0 size-full bg-[#fff] ${page === visible ? "" : "pointer-events-none opacity-0"}`}
+              title={page === shown.src ? "App preview" : "Next app preview"}
+              aria-hidden={page !== shown.src}
+              onLoad={() => dispatch({ type: "loaded", src: page, busy })}
+              className={`absolute inset-0 size-full bg-[#fff] ${page === shown.src ? "" : "pointer-events-none opacity-0"}`}
             />
           ))}
         </div>

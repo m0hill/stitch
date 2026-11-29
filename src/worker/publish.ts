@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers"
 import type { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare"
+import { compile, lit, obj, opt, str, union, type Static } from "@earendil-works/pi-schema"
 import { ADDRESS, publishRequests, siteAddress } from "../protocol"
 import { AppBuilder, type AppBuild, type Build } from "./app/build"
 import { appRuntime } from "./app/database"
@@ -48,111 +49,147 @@ export async function publishRoute(request: Request, env: Env, project: PublishT
   return result.ok ? new Response(null, { status: 204 }) : new Response(result.error, { status: 409 })
 }
 
-export class SiteDO extends DurableObject<Env> {
-  #build: Build | undefined
+// A site is free, or held by one project with the build it serves. The holder and its build are
+// written in one transaction, so one is never stored without the other.
+type Held = { project: string; build: AppBuild }
 
-  async #project(): Promise<string | undefined> {
-    return await this.ctx.storage.get<string>("project")
-  }
+export class SiteDO extends DurableObject<Env> {
+  // What storage holds, once read; a free site is read again, since a publish may claim it.
+  #cached: Held | undefined
 
   async serve(request: Request): Promise<Response | undefined> {
-    const project = await this.#project()
+    const held = this.#held()
 
-    if (project === undefined) return undefined
-    this.#build ??= this.#load()
-    const build = this.#build
+    if (held === undefined) return undefined
+    const build: Build = { kind: "built", ...held.build }
 
-    if (build === undefined) return new Response("Nothing is published here.", { status: 404 })
-
-    return await serveApp({ build, loader: this.env.LOADER, ...appRuntime(this.ctx, project, "site") }, request, new URL(request.url).pathname)
+    return await serveApp({ build, loader: this.env.LOADER, ...appRuntime(this.ctx, held.project, "site") }, request, new URL(request.url).pathname)
   }
 
   async publish(project: string, build: AppBuild): Promise<boolean> {
-    const holder = await this.#project()
+    const held = this.#held()
 
-    if (holder !== undefined && holder !== project) return false
-    this.#store(build)
-    await this.ctx.storage.put("project", project)
-    this.#build = { ok: true, ...build }
+    if (held !== undefined && held.project !== project) return false
+    this.#store({ project, build })
 
     return true
   }
 
   async release(project: string): Promise<void> {
-    if ((await this.#project()) !== project) return
+    if (this.#held()?.project !== project) return
     await this.ctx.storage.deleteAll()
-    this.#build = undefined
+    this.#cached = undefined
   }
 
-  #store(build: AppBuild): void {
+  #held(): Held | undefined {
+    this.#cached ??= this.#load()
+
+    return this.#cached
+  }
+
+  #store(held: Held): void {
     const { sql } = this.ctx.storage
+    const { project, build } = held
 
     this.ctx.storage.transactionSync(() => {
       createTables(sql)
-      sql.exec("DELETE FROM files")
-      sql.exec("DELETE FROM build")
-      sql.exec("INSERT INTO build (version, server_version, main_module) VALUES (?, ?, ?)", build.version, build.server.version, build.server.mainModule)
+      sql.exec("DELETE FROM site_files")
+      sql.exec("DELETE FROM site_build")
+      sql.exec(
+        "INSERT INTO site_build (id, project, version, server_version, main_module) VALUES (1, ?, ?, ?, ?)",
+        project,
+        build.version,
+        build.server.version,
+        build.server.mainModule,
+      )
 
-      for (const [path, data] of build.page) sql.exec("INSERT INTO files (side, path, data) VALUES ('page', ?, ?)", path, data)
+      for (const [path, data] of build.page) sql.exec("INSERT INTO site_files (side, path, data) VALUES ('page', ?, ?)", path, data)
 
-      for (const [path, code] of Object.entries(build.server.modules)) sql.exec("INSERT INTO files (side, path, data) VALUES ('server', ?, ?)", path, code)
+      for (const [path, code] of Object.entries(build.server.modules)) sql.exec("INSERT INTO site_files (side, path, data) VALUES ('server', ?, ?)", path, code)
     })
+    this.#cached = held
   }
 
-  #load(): Build | undefined {
+  #load(): Held | undefined {
     const { sql } = this.ctx.storage
     createTables(sql)
-    const [meta] = sql.exec<{ version: string; server_version: string; main_module: string }>("SELECT version, server_version, main_module FROM build").toArray()
+
+    const [meta] = sql
+      .exec<{ project: string; version: string; server_version: string; main_module: string }>("SELECT project, version, server_version, main_module FROM site_build")
+      .toArray()
 
     if (meta === undefined) return undefined
     const page = new Map<string, string | Uint8Array<ArrayBuffer>>()
     const modules: Record<string, string> = {}
 
-    for (const { side, path, data } of sql.exec<{ side: string; path: string; data: string | ArrayBuffer }>("SELECT side, path, data FROM files")) {
+    for (const { side, path, data } of sql.exec<{ side: string; path: string; data: string | ArrayBuffer }>("SELECT side, path, data FROM site_files")) {
       if (data instanceof ArrayBuffer) page.set(path, new Uint8Array(data))
       else if (side === "server") modules[path] = data
       else page.set(path, data)
     }
 
-    return { ok: true, version: meta.version, page, server: { version: meta.server_version, mainModule: meta.main_module, modules } }
+    return { project: meta.project, build: { version: meta.version, page, server: { version: meta.server_version, mainModule: meta.main_module, modules } } }
   }
 }
 
 function createTables(sql: SqlStorage): void {
-  sql.exec("CREATE TABLE IF NOT EXISTS build (version TEXT NOT NULL, server_version TEXT NOT NULL, main_module TEXT NOT NULL)")
-  sql.exec("CREATE TABLE IF NOT EXISTS files (side TEXT NOT NULL, path TEXT NOT NULL, data NOT NULL, PRIMARY KEY (side, path))")
+  sql.exec(
+    "CREATE TABLE IF NOT EXISTS site_build (id INTEGER PRIMARY KEY CHECK (id = 1), project TEXT NOT NULL, version TEXT NOT NULL, server_version TEXT NOT NULL, main_module TEXT NOT NULL)",
+  )
+  sql.exec("CREATE TABLE IF NOT EXISTS site_files (side TEXT NOT NULL, path TEXT NOT NULL, data NOT NULL, PRIMARY KEY (side, path))")
 }
 
-type Live = { address: string; source: string }
+const LiveSchema = obj({ address: str(), source: str() })
+
+// A project's site, kept as one row. A change across the two objects is written down before the site
+// is asked, so one cut off halfway (an eviction, a failed call) is finished or undone on the next open:
+// - claiming: asking the site at `address` to take this build; undone by releasing `address`.
+// - releasing: letting go of `address`, then publishing `next` (a move) or nothing (an unpublish).
+const SiteStateSchema = union([
+  obj({ state: lit("live"), address: str(), source: str() }),
+  obj({ state: lit("claiming"), address: str(), source: str(), previous: opt(LiveSchema) }),
+  obj({ state: lit("releasing"), address: str(), next: opt(LiveSchema) }),
+])
+
+type SiteState = Static<typeof SiteStateSchema>
+
+type Live = Static<typeof LiveSchema>
+
+const siteStates = compile(SiteStateSchema)
 
 export class Published {
   readonly #id: string
   readonly #db: DurableObjectSqliteDatabase
   readonly #fs: SqliteFs
   readonly #env: Env
-  #live: Live | undefined
+  #site: SiteState | undefined
   #builder: Promise<AppBuilder> | undefined
   readonly #turns = new Turns()
 
-  private constructor(id: string, db: DurableObjectSqliteDatabase, fs: SqliteFs, env: Env, live: Live | undefined) {
+  private constructor(id: string, db: DurableObjectSqliteDatabase, fs: SqliteFs, env: Env, site: SiteState | undefined) {
     this.#id = id
     this.#db = db
     this.#fs = fs
     this.#env = env
-    this.#live = live
+    this.#site = site
   }
 
   static async open(id: string, db: DurableObjectSqliteDatabase, fs: SqliteFs, env: Env): Promise<Published> {
-    await db.exec("CREATE TABLE IF NOT EXISTS site (address TEXT NOT NULL, source TEXT NOT NULL)")
-    const live = await db.get<Live>("SELECT address, source FROM site")
+    await db.exec("CREATE TABLE IF NOT EXISTS published_site (id INTEGER PRIMARY KEY CHECK (id = 1), record TEXT NOT NULL)")
+    const row = await db.get<{ record: string }>("SELECT record FROM published_site")
+    const site: unknown = row === undefined ? undefined : JSON.parse(row.record)
+    const published = new Published(id, db, fs, env, siteStates.check(site) ? site : undefined)
+    // Settled in the background: opening must not wait on another object. A failure is settled again before the
+    // next publish or unpublish.
+    void published.#turns.take(() => published.#settle()).catch(console.error)
 
-    return new Published(id, db, fs, env, live)
+    return published
   }
 
   async state(): Promise<{ address: string; current: boolean } | undefined> {
-    if (this.#live === undefined) return undefined
+    const live = liveOf(this.#site)
 
-    return { address: this.#live.address, current: this.#live.source === (await this.#fs.version()) }
+    return live === undefined ? undefined : { address: live.address, current: live.source === (await this.#fs.version()) }
   }
 
   publish(address: string): Promise<PublishResult> {
@@ -166,17 +203,32 @@ export class Published {
       this.#builder ??= AppBuilder.open(this.#fs, this.#db, "production")
       const build = await (await this.#builder).build()
 
-      if (!build.ok) {
-        return { ok: false, error: build.lasting ? "The app has a problem to fix first: ask the builder to fix it, then publish." : "The app couldn't be built just now. Try again in a moment." }
+      if (build.kind === "broken") return { ok: false, error: "The app has a problem to fix first: ask the builder to fix it, then publish." }
+
+      if (build.kind === "unavailable") return { ok: false, error: "The app couldn't be built just now. Try again in a moment." }
+      await this.#settle()
+      const previous = liveOf(this.#site)
+      await this.#write({ state: "claiming", address, source: build.version, previous })
+      let taken
+
+      try {
+        taken = !(await siteObject(this.#env, address).publish(this.#id, build))
+      } catch (error) {
+        await this.#settle()
+        throw error
       }
 
-      if (!(await siteObject(this.#env, address).publish(this.#id, build))) return { ok: false, error: "That address is taken. Try another." }
-      const live = this.#live
-      await this.#db.run("DELETE FROM site")
-      await this.#db.run("INSERT INTO site (address, source) VALUES (?, ?)", address, build.version)
-      this.#live = { address, source: build.version }
+      if (taken) {
+        await this.#write(previous === undefined ? undefined : { state: "live", ...previous })
 
-      if (live !== undefined && live.address !== address) await siteObject(this.#env, live.address).release(this.#id)
+        return { ok: false, error: "That address is taken. Try another." }
+      }
+
+      const live = { address, source: build.version }
+
+      if (previous === undefined || previous.address === address) await this.#write({ state: "live", ...live })
+      // The move is done once the new site is held; an old address that can't be released now is settled later.
+      else await this.#release(previous.address, live).catch(console.error)
 
       return { ok: true }
     })
@@ -184,12 +236,44 @@ export class Published {
 
   unpublish(): Promise<void> {
     return this.#turns.take(async () => {
-      const live = this.#live
+      await this.#settle()
+      const live = liveOf(this.#site)
 
-      if (live === undefined) return
-      this.#live = undefined
-      await this.#db.run("DELETE FROM site")
-      await siteObject(this.#env, live.address).release(this.#id)
+      if (live !== undefined) await this.#release(live.address, undefined)
     })
   }
+
+  async #release(address: string, next: Live | undefined): Promise<void> {
+    await this.#write({ state: "releasing", address, next })
+    await siteObject(this.#env, address).release(this.#id)
+    await this.#write(next === undefined ? undefined : { state: "live", ...next })
+  }
+
+  // Finishes or undoes a change that was cut off.
+  async #settle(): Promise<void> {
+    const site = this.#site
+
+    if (site?.state === "claiming") {
+      // Republishing to the live address: the site stays held, with the old build or the new one.
+      if (site.previous?.address !== site.address) await siteObject(this.#env, site.address).release(this.#id)
+      await this.#write(site.previous === undefined ? undefined : { state: "live", ...site.previous })
+    }
+
+    if (site?.state === "releasing") await this.#release(site.address, site.next)
+  }
+
+  async #write(site: SiteState | undefined): Promise<void> {
+    if (site === undefined) await this.#db.run("DELETE FROM published_site")
+    else await this.#db.run("INSERT OR REPLACE INTO published_site (id, record) VALUES (1, ?)", JSON.stringify(site))
+    this.#site = site
+  }
+}
+
+// The site shown as published: during a claim the one before it, during a release the one after it.
+function liveOf(site: SiteState | undefined): Live | undefined {
+  if (site === undefined) return undefined
+
+  if (site.state === "live") return { address: site.address, source: site.source }
+
+  return site.state === "claiming" ? site.previous : site.next
 }

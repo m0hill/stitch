@@ -6,7 +6,7 @@ import { AppDatabase, AppDataDO } from "./worker/app/database"
 import { LibraryDO, library } from "./worker/library"
 import { gate, isSignedIn } from "./worker/login"
 import { modelsRoute } from "./worker/models"
-import { ProjectDO } from "./worker/project"
+import { PROJECT_DELETED, ProjectDO } from "./worker/project"
 import { SiteDO, publishRoute, serveSite } from "./worker/publish"
 import { Timing } from "./worker/timing"
 
@@ -49,28 +49,34 @@ async function respond(request: Request, env: Env, signed: boolean, timing: Timi
   if (route.kind === "invalid") return new Response(route.reason, { status: 400 })
   const project = env.PROJECT.get(env.PROJECT.idFromName(route.id))
 
-  switch (route.kind) {
-    case "project":
-      if (request.method !== "DELETE") return new Response("Use DELETE", { status: 405 })
-      await project.destroy(route.id)
+  try {
+    switch (route.kind) {
+      case "project":
+        if (request.method !== "DELETE") return new Response("Use DELETE", { status: 405 })
+        await project.destroy(route.id)
 
-      return new Response(null, { status: 204 })
-    case "preview":
-      return route.path === undefined
-        ? Response.redirect(`${url.origin}${paths.preview(route.id)}${url.search}`, 302)
-        : await project.preview(request, route.path)
-    case "socket":
-      return await project.fetch(request)
-    case "files":
-      return Response.json(await project.files())
-    case "publish":
-      return await publishRoute(request, env, project)
-    case "file":
-      return await project.file(route.path)
-    case "image":
-      return await project.image(route.entry, route.index)
-    case "unknown":
-      return new Response("Not found", { status: 404 })
+        return new Response(null, { status: 204 })
+      case "preview":
+        return route.path === undefined
+          ? Response.redirect(`${url.origin}${paths.preview(route.id)}${url.search}`, 302)
+          : await project.preview(request, route.path)
+      case "socket":
+        return await project.fetch(request)
+      case "files":
+        return Response.json(await project.files())
+      case "publish":
+        return await publishRoute(request, env, project)
+      case "file":
+        return await project.file(route.path)
+      case "image":
+        return await project.image(route.entry, route.index)
+      case "unknown":
+        return new Response("Not found", { status: 404 })
+    }
+  } catch (error) {
+    // A deleted project refuses work (worker/project.ts); RPC brings back only the error's message.
+    if (error instanceof Error && error.message === PROJECT_DELETED) return new Response("This app was deleted.", { status: 410 })
+    throw error
   }
 }
 
