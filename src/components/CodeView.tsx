@@ -97,7 +97,7 @@ export function CodeView({ id, version }: { id: string; version: string }) {
               theme: { light: "pierre-light", dark: "pierre-dark" },
               themeType: theme,
               disableFileHeader: true,
-              overflow: "scroll",
+              overflow: "wrap",
             }}
           />
         ) : (
