@@ -52,7 +52,8 @@ export async function serveApp(app: App, request: Request, path: string): Promis
     // WHY: esm.sh packages may import Node built-ins (e.g. node:buffer).
     compatibilityFlags: ["nodejs_compat"],
     mainModule: server.mainModule,
-    modules: server.modules,
+    // WHY: the loader types a plain string module by its name (.js only), and packages are vendored as .mjs.
+    modules: Object.fromEntries(Object.entries(server.modules).map(([path, code]) => [path, { js: code }])),
     globalOutbound: null,
     env: app.env,
   }))
