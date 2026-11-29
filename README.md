@@ -4,35 +4,51 @@ A small app builder that runs entirely on your own Cloudflare account and builds
 
 It's made for one person: set it up for someone who isn't technical, and they get their own app builder instead of a Replit or Lovable account.
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/m0hill/stitch)
+
+Needs a Cloudflare account on the Workers Paid plan ($5 a month): building an app takes far more than the free plan's 10 ms of CPU per request. The button copies this repository into your GitHub account, asks for a password, and deploys on every push. Then [sign in](#sign-in).
+
 ## How it works
+
+```mermaid
+flowchart LR
+  You[You, in the browser] --> Worker[Stitch Worker]
+  Visitors["Visitors to a<br/>published app"] --> Worker
+  Worker --> Project["ProjectDO, one per app:<br/>chat, agent, files"]
+  Project --> ChatGPT[Your ChatGPT plan]
+  Project --> Checker["Checker<br/>(Dynamic Worker)"]
+  Project --> App["The app's server<br/>(Dynamic Worker, no internet)"]
+  Worker --> Site["SiteDO, one per<br/>published address"]
+  Site --> App
+  App --> Data[("The app's database")]
+```
+
+You chat with a builder agent that lives in the app's Durable Object. It writes the app's files there, checks the code in a separate Dynamic Worker, and the preview runs the app's own server in another one, with only its database for company. Publishing copies a build to an address that anyone can open.
 
 One Worker serves everything; `src/server.ts` is its entry and only dispatches.
 
 - `src/protocol.ts`: what the browser and the Worker say to each other.
 - `src/routes/`, `src/components/`, `src/lib/`: the UI, in [TanStack Start](https://tanstack.com/start) with Tailwind.
 - `src/worker/project.ts`: `ProjectDO`, one per app. It runs the builder (a [pi-durable](https://github.com/earendil-works/pi/tree/main/packages/durable) agent on the object's SQLite, with the tools in `tools.ts`) and streams the chat to the builder page.
-- `src/worker/app/`: what a generated app is (template, build, checks, database) and how it's served. An app's server runs as a [Dynamic Worker](https://developers.cloudflare.com/dynamic-workers/) with no internet; its only binding is its database.
+- `src/worker/app/`: what a generated app is (template, build, database) and how it's served. An app's server runs as a [Dynamic Worker](https://developers.cloudflare.com/dynamic-workers/) with no internet; its only binding is its database.
+- `src/worker/app/checker/`: type checks, lint and look rules for the builder's code, run in a Dynamic Worker of their own.
 - `src/worker/publish.ts`: published apps, one `SiteDO` per address.
 - `src/worker/login.ts` and `auth.ts`: the password, and the ChatGPT login.
 
 ## Deploy
 
-You need a Cloudflare account on the Workers Paid plan ($5 a month): building an app takes far more than the free plan's 10 ms of CPU per request.
+Use the button above, or deploy from your machine:
 
-1. Clone this repository and deploy it from your machine:
+```bash
+pnpm install
+pnpm exec wrangler login
+pnpm exec wrangler secret put STITCH_PASSWORD   # the password for signing in to Stitch
+pnpm run deploy                                 # not `pnpm deploy`, which is pnpm's own command
+```
 
-   ```bash
-   pnpm install
-   pnpm exec wrangler login
-   pnpm exec wrangler secret put STITCH_PASSWORD   # the password for signing in to Stitch
-   pnpm run deploy                                 # not `pnpm deploy`, which is pnpm's own command
-   ```
+### Sign in
 
-   Or, once this repository is public, use the button, which copies it into your GitHub account, asks for the password and deploys on every push:
-
-   [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=REPOSITORY_URL)
-
-2. Open the Worker's address (`https://stitch.<your-subdomain>.workers.dev`), sign in with the password, and press **Sign in with ChatGPT**. Sign in on OpenAI's page; it ends on a `127.0.0.1:1455` page that won't load. Paste that page's address into Stitch. The login stays connected from then on.
+Open the Worker's address (`https://stitch.<your-subdomain>.workers.dev`), sign in with the password, and press **Sign in with ChatGPT**. Sign in on OpenAI's page; it ends on a `127.0.0.1:1455` page that won't load. Paste that page's address into Stitch. The login stays connected from then on.
 
 The password keeps strangers off your ChatGPT plan: pick a long one. Changing it (`wrangler secret put STITCH_PASSWORD` again) signs every device out.
 
