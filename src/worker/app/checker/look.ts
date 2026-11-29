@@ -1,8 +1,3 @@
-// The marks of a generated look, as checks: most from Impeccable's anti-pattern catalog
-// (github.com/pbakaus/impeccable, Apache-2.0), the rest from what the builder's own apps kept
-// showing. What has one right fix (an em dash, transition-all, tiny text) is fixed here; the rest
-// is reported with what to do instead, since the agent fixes whatever is reported.
-
 const MESSAGES = {
   eyebrow:
     "Small capitals as a label (uppercase with wide tracking or small text) are the commonest mark of a generated page. Write it in sentence case and mark it with weight, size or color; if it sits above a heading, delete it and let the heading speak.",
@@ -21,19 +16,16 @@ const MESSAGES = {
   stock: '"{{phrase}}" turns up in app after generated app. Write this line for this app, in its subject\'s words.',
 } as const
 
-/** One problem with the look; `line` is missing for one that belongs to the whole file. */
 export type LookProblem = { path: string; line?: number; message: string }
 
 const BUZZWORDS =
   /\b(streamlin(?:e|ed|es|ing)|empower(?:s|ing)?|supercharge[ds]?|seamless(?:ly)?|elevate[ds]?|world-class|enterprise-grade|next-gen(?:eration)?|cutting-edge|revolutioni[sz]e[ds]?|reimagine[ds]?|unlock(?:s|ing)?|unleash(?:es|ing)?|effortless(?:ly)?|game-?changer|leverage[ds]?|synerg(?:y|ies)|skyrocket(?:s|ing)?)\b/i
 
-// Lines that turned up across many of the builder's own apps, whatever they were for.
 const STOCK =
   /\b(start with one small|ready when you are|day by day|little by little|one day at a time|small things add up|make room for what matters|a fresh (?:start|page)|at a glance|the good stuff|come on in|a gentle reminder|nothing here yet|all caught up|you're all set|let's get started|something went wrong)\b/i
 
 const TINY = /^text-\[(?:\d|1[01])(?:\.\d+)?px\]$|^text-\[0?\.(?:[0-6]\d*|7[0-4]\d*)rem\]$/
 
-// Fixes with one right answer, on one string from a component.
 const fixValue = (value: string) =>
   value
     .replaceAll(/(\S)\s*—\s*(?=\S)|(\S)\s+–\s+(?=\S)/g, (_, before: string | undefined, after: string | undefined) => `${before ?? after ?? ""}, `)
@@ -41,14 +33,14 @@ const fixValue = (value: string) =>
     .map((part) => (part === "transition-all" ? "transition" : TINY.test(part) ? "text-xs" : part))
     .join("")
 
-// Problems in one element's Tailwind classes, by message.
+const SMALL_TEXT = /^text-(xs|sm|\[(\d|1[0-3])px\]|\[0?\.\d+rem\])$/
+const WIDE_TRACKING = /^tracking-(wide|wider|widest|\[0?\.\d+em\])$/
+
 function classProblems(classes: readonly string[]): (keyof typeof MESSAGES)[] {
   const has = (pattern: RegExp) => classes.some((name) => pattern.test(name))
   const found: (keyof typeof MESSAGES)[] = []
-  const small = has(/^text-(xs|sm|\[(\d|1[0-3])px\]|\[0?\.\d+rem\])$/)
-  const tracked = has(/^tracking-(wide|wider|widest|\[0?\.\d+em\])$/)
 
-  if (has(/^uppercase$/) && (small || tracked)) found.push("eyebrow")
+  if (has(/^uppercase$/) && (has(SMALL_TEXT) || has(WIDE_TRACKING))) found.push("eyebrow")
 
   if (classes.some((name) => /^bg-\[#[0-9a-f]{6}\]$/i.test(name) && isCream(name.slice(4, 11)))) found.push("cream")
 
@@ -69,23 +61,18 @@ function classProblems(classes: readonly string[]): (keyof typeof MESSAGES)[] {
   return found
 }
 
-// Every string in a component file that looks like Tailwind classes or the app's words. Read as
-// text: what's written is what the checks see, and parts built at runtime are left out.
 const STRINGS = /"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`|>([^<>{}]+)</g
 
-// Comments and imports aren't the app's look or words.
 const isCode = (text: string, at: number) => {
   const line = text.slice(text.lastIndexOf("\n", at) + 1, at).trim()
 
   return !(line.startsWith("//") || line.startsWith("*") || line.startsWith("import"))
 }
 
-/** `text` (a component) with the problems that have one right fix fixed. Lines stay where they were. */
 export const fixLook = (text: string) =>
   text.replaceAll(STRINGS, (match: string, double?: string, single?: string, template?: string, jsx?: string, at = 0) => {
     const value = double ?? single ?? template ?? jsx ?? ""
 
-    // Each kind of string has a one-character delimiter on either side.
     return isCode(text, at) ? `${match.slice(0, 1)}${fixValue(value)}${match.slice(-1)}` : match
   })
 
@@ -102,11 +89,11 @@ function componentProblems(path: string, text: string): LookProblem[] {
 
     for (const id of classProblems(value.split(/\s+/))) report(match.index, MESSAGES[id])
 
-    // Small capitals typed as capitals: the element's own tag (text since its last "<") is tracked or small.
     if (match[4] !== undefined && /^[^a-z]*[A-Z]{2}[^a-z]*$/.test(value.trim())) {
       const tag = text.slice(text.lastIndexOf("<", match.index), match.index)
+      const tokens = tag.split(/[\s"'`{}]+/)
 
-      if (/\b(tracking-(wide|wider|widest|\[0?\.\d+em\])|text-(xs|sm|\[(\d|1[0-3])px\]))\b/.test(tag)) report(match.index, MESSAGES.eyebrow)
+      if (tokens.some((token) => SMALL_TEXT.test(token) || WIDE_TRACKING.test(token))) report(match.index, MESSAGES.eyebrow)
     }
 
     const word = BUZZWORDS.exec(value)?.[0]
@@ -122,7 +109,6 @@ function componentProblems(path: string, text: string): LookProblem[] {
 
 const OVERUSED_FONTS = ["Inter", "Roboto", "Fraunces", "Geist", "Plus Jakarta Sans", "Space Grotesk", "Playfair Display"]
 
-/** The look's problems in the app's components, page and stylesheets. */
 export function lookProblems(files: ReadonlyMap<string, string>): LookProblem[] {
   return [...files].flatMap(([path, text]) => {
     if (path.endsWith(".tsx")) return componentProblems(path, text)
@@ -155,7 +141,6 @@ function pageProblems(path: string, text: string): LookProblem[] {
   return messages.map((message) => ({ path, message }))
 }
 
-// Problems in one CSS rule's declarations: the stylesheet twins of classProblems.
 function ruleProblems(body: string): (keyof typeof MESSAGES)[] {
   const value = (property: string) => new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`, "i").exec(body)?.[1]?.trim() ?? ""
 
@@ -178,11 +163,9 @@ function ruleProblems(body: string): (keyof typeof MESSAGES)[] {
   return found
 }
 
-// Colors set as a background: a background declaration, or a theme color named for one.
 const BACKGROUNDS =
   /(?:background(?:-color)?\s*:|--color-[\w-]*(?:bg|background|paper|page|canvas|surface|base|cream|ivory|sand|linen|bone|parchment|shell)[\w-]*\s*:)\s*(#[0-9a-f]{6})\b/gi
 
-// Light, warm and faintly tinted: #f4f1ea, #faf3e0. Paper white (#fbfaf7) is too faint to count.
 function isCream(hex: string): boolean {
   const [r = 0, g = 0, b = 0] = [1, 3, 5].map((start) => Number.parseInt(hex.slice(start, start + 2), 16))
   const max = Math.max(r, g, b)

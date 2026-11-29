@@ -1,4 +1,3 @@
-/** Runs actions one at a time, in the order they were given; one that fails doesn't stop the next. */
 export class Turns {
   #last: Promise<unknown> = Promise.resolve()
 

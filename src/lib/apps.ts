@@ -1,22 +1,23 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { fetchJson, fetchRefusal } from "./http"
 import { appEntries, paths, type AppEntry } from "../protocol"
 
-// The apps on the home page, as the server lists them, so every device sees the same list.
-
-/** The apps, newest first, read again whenever the page comes back into view. */
 export function useApps() {
   const [apps, setApps] = useState<AppEntry[]>([])
-  // Shown rather than an empty list, which would read as the apps being gone.
   const [failed, setFailed] = useState(false)
+  const requestId = useRef(0)
 
   const refresh = useCallback(() => {
+    const id = ++requestId.current
+
     fetchJson(paths.projects, appEntries)
       .then((loaded) => {
+        if (requestId.current !== id) return
         setApps(loaded)
         setFailed(false)
       })
       .catch((error) => {
+        if (requestId.current !== id) return
         console.error(error)
         setFailed(true)
       })
@@ -34,19 +35,24 @@ export function useApps() {
     return () => document.removeEventListener("visibilitychange", onVisible)
   }, [refresh])
 
-  /** Deletes the app for good: its chat, files, data and published copy. */
   const remove = async (id: string) => {
+    requestId.current += 1
     setApps((current) => current.filter((app) => app.id !== id))
-    const refusal = await fetchRefusal(paths.project(id), { method: "DELETE" })
 
-    if (refusal !== undefined) console.error(`Deleting ${id}: ${refusal}`)
-    refresh()
+    try {
+      const refusal = await fetchRefusal(paths.project(id), { method: "DELETE" })
+
+      if (refusal !== undefined) console.error(`Deleting ${id}: ${refusal}`)
+    } catch (error) {
+      console.error(error)
+    } finally {
+      refresh()
+    }
   }
 
   return { apps, failed, refresh, remove }
 }
 
-/** An app's title as shown: until it has one, a stand-in. */
 export const shownTitle = (title: string) => (title === "" ? "Untitled app" : title)
 
 export function timeAgo(at: number): string {

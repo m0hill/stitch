@@ -1,32 +1,24 @@
 import { snapdom } from "@zumer/snapdom"
 import { LOOK, parseAppError, paths, type LookRequest, type Looked } from "../protocol"
 
-// The builder's eyes (look_at_app): the person's own browser loads a page of the app out of sight,
-// at the size asked for, waits for it to settle, and draws it to a picture with SnapDOM. Only a
-// browser can draw these apps: everything on screen comes from their JavaScript.
-
 const QUALITY = 0.8
 const DATA_PREFIX = `data:${LOOK.image.type};base64,`
-
-// Settled: no new requests for QUIET_MS, and at least MIN_MS after loading (at most LOOK.settleMs).
 const QUIET_MS = 600
 const MIN_MS = 800
 
 export async function lookAtApp(id: string, { page, device }: LookRequest): Promise<Looked> {
-  // A tab out of sight draws nothing; another tab may be in sight.
   if (document.visibilityState === "hidden") return { errors: [], problem: "The Stitch tab is in the background, where it can't draw." }
   const { width, height } = LOOK.devices[device]
   const frame = document.createElement("iframe")
   const errors: string[] = []
 
-  // The page reports its errors to its parent (build.ts's error reporting), as in the preview.
   const onMessage = (event: MessageEvent) => {
     const message = event.source === frame.contentWindow ? parseAppError(event) : undefined
 
     if (message !== undefined && errors.length < LOOK.errors) errors.push(message)
   }
 
-  // On screen behind everything, not off it: browsers stop drawing frames they think can't be seen.
+  // Kept inside the viewport at opacity 0 because browsers throttle rendering of off-screen iframes.
   frame.setAttribute("aria-hidden", "true")
   frame.tabIndex = -1
   Object.assign(frame.style, {
@@ -45,7 +37,8 @@ export async function lookAtApp(id: string, { page, device }: LookRequest): Prom
 
   try {
     const loaded = new Promise<void>((resolve) => frame.addEventListener("load", () => resolve(), { once: true }))
-    frame.src = `${paths.preview(id)}${page.replace(/^\//, "")}`
+    const target = new URL(page, "https://app.invalid")
+    frame.src = `${paths.preview(id)}${target.pathname.slice(1)}${target.search}${target.hash}`
     document.body.appendChild(frame)
 
     if (!(await within(loaded, LOOK.loadMs))) return { errors, problem: "The page didn't finish loading." }
@@ -54,10 +47,14 @@ export async function lookAtApp(id: string, { page, device }: LookRequest): Prom
 
     if (content === null) return { errors, problem: "The page couldn't be read." }
     const shown = Math.min(content.documentElement.scrollHeight, height * LOOK.screens)
+
+    if (shown <= 0) return { errors, problem: "The page is empty." }
     const capture = await snapdom(content.documentElement, { dpr: 1, embedFonts: true, clip: { x: 0, y: 0, width, height: shown } })
     const canvas = await capture.toCanvas()
+    const dataUrl = canvas.toDataURL(LOOK.image.type, QUALITY)
 
-    const image = canvas.toDataURL(LOOK.image.type, QUALITY).slice(DATA_PREFIX.length)
+    if (!dataUrl.startsWith(DATA_PREFIX)) return { errors, problem: "The picture couldn't be encoded." }
+    const image = dataUrl.slice(DATA_PREFIX.length)
 
     return image.length > LOOK.image.chars ? { errors, problem: "The picture came out too big to send." } : { image, errors }
   } catch (error) {
@@ -79,7 +76,6 @@ async function within(promise: Promise<void>, ms: number): Promise<boolean> {
   }
 }
 
-// Until the page stops fetching (its data, images, fonts) and its fonts are ready.
 async function settle(frame: HTMLIFrameElement): Promise<void> {
   const start = performance.now()
   let requests = -1

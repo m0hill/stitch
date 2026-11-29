@@ -1,28 +1,21 @@
 import handler from "@tanstack/react-start/server-entry"
-import { chatgptRoute } from "./worker/auth"
-import { library } from "./worker/library"
-import { gate, isSignedIn } from "./worker/login"
-import { modelsRoute } from "./worker/models"
-import { publishRoute, serveSite } from "./worker/publish"
 import { EARLY_SOCKET_SCRIPT } from "./early-socket"
 import { parseRoute, paths } from "./protocol"
+import { AuthDO, chatgptRoute } from "./worker/auth"
+import { AppDatabase, AppDataDO } from "./worker/app/database"
+import { LibraryDO, library } from "./worker/library"
+import { gate, isSignedIn } from "./worker/login"
+import { modelsRoute } from "./worker/models"
+import { ProjectDO } from "./worker/project"
+import { SiteDO, publishRoute, serveSite } from "./worker/publish"
 import { Timing } from "./worker/timing"
 
-export { AppDatabase, AppDataDO } from "./worker/app/database"
-
-export { AuthDO } from "./worker/auth"
-
-export { ProjectDO } from "./worker/project"
-
-export { SiteDO } from "./worker/publish"
-
-export { LibraryDO } from "./worker/library"
+export { AppDatabase, AppDataDO, AuthDO, LibraryDO, ProjectDO, SiteDO }
 
 export default {
   async fetch(request, env) {
-    // Only a request without Stitch's session can be a published app's visitor.
+    // The session cookie has no Domain, so signed-in requests are always for Stitch and skip the site lookup.
     const signed = await isSignedIn(request, env)
-    // A published app answers as itself, without Stitch's timings.
     const site = signed ? undefined : await serveSite(request, env)
 
     if (site !== undefined) return site
@@ -43,16 +36,15 @@ async function respond(request: Request, env: Env, signed: boolean, timing: Timi
 
   if (blocked !== undefined) return blocked
   const url = new URL(request.url)
-
-  if (url.pathname === paths.chatgpt) return await chatgptRoute(request, env)
-
-  if (url.pathname === paths.models) return modelsRoute(env)
-
-  if (url.pathname === paths.projects) return Response.json(await library(env).list())
-
   const route = parseRoute(url)
 
   if (route === undefined) return withEarlySocket(await handler.fetch(request))
+
+  if (route.kind === "chatgpt") return await chatgptRoute(request, env)
+
+  if (route.kind === "models") return modelsRoute(env)
+
+  if (route.kind === "projects") return Response.json(await library(env).list())
 
   if (route.kind === "invalid") return new Response(route.reason, { status: 400 })
   const project = env.PROJECT.get(env.PROJECT.idFromName(route.id))
@@ -77,14 +69,13 @@ async function respond(request: Request, env: Env, signed: boolean, timing: Timi
       return await project.file(route.path)
     case "image":
       return await project.image(route.entry, route.index)
-
     case "unknown":
       return new Response("Not found", { status: 404 })
   }
 }
 
-// EARLY_SOCKET_SCRIPT first in the head, before the stylesheet React puts there: a browser runs an
-// inline script only once the stylesheets before it have loaded.
+// React hoists stylesheets ahead of JSX scripts in <head>, and browsers block inline scripts until
+// preceding stylesheets finish loading, so prepend EARLY_SOCKET_SCRIPT at the response level.
 function withEarlySocket(page: Response): Response {
   if (!(page.headers.get("Content-Type") ?? "").startsWith("text/html")) return page
 

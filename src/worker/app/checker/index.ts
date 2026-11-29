@@ -2,24 +2,18 @@ import { makeRequest, memoryFileSystem, parseReply, runTsc, type Diagnostic } fr
 import reactHooks from "eslint-plugin-react-hooks"
 import { Linter } from "eslint/universal"
 import tsrs from "../../../../vendor/tsrs/tsrs.wasm?module"
-import { APP_LAYOUT } from "../layout"
+import { APP_LAYOUT, APP_ROOT } from "../layout"
 import { DECLARATION, NODE_MODULES, TARGET } from "../packages/prebuilt"
 import antiSlop from "./anti-slop/index"
 import { fixLook, lookProblems, type LookProblem } from "./look"
 import { appParser } from "./parser"
 import { reactRules } from "./react-rules"
 
-// Checks an app's source the way an editor would: its type errors (tsrs, TypeScript's checker in
-// Rust, as WebAssembly), then lint rules that catch what types don't (React's rules of hooks and the
-// anti-slop rules copied from hearth), and the marks of a generated look (look.ts).
-
-/** The app's files by path (its page and stylesheets too), with its packages' declarations under node_modules/. */
 type Sources = ReadonlyMap<string, string>
 
 const MAX_PROBLEMS = 30
+const decoder = new TextDecoder()
 
-// What tsrs is asked, as tsc's command line. Its fast mode (lazy members and declarations) takes a
-// third less memory on these apps; the standard libraries are inside the module.
 const COMPILER_ARGS = [
   "--noEmit",
   "--strict",
@@ -34,25 +28,18 @@ const COMPILER_ARGS = [
   "--pretty", "false",
 ]
 
-const ROOT = "/app"
-
 const isSource = (path: string) => path.startsWith(APP_LAYOUT.sources) && /\.tsx?$/.test(path)
 
 type Checked = {
-  /** The code's problems, one per line; none when the code checks out. */
   problems: string[]
-  /** The look's problems, in the sources as fixed. */
   look: LookProblem[]
-  /** Sources whose problems could be fixed without a decision (spacing, dashes), as fixed. */
   fixed: Map<string, string>
 }
 
 export function check(sources: Sources): Checked {
   const lint = lintErrors(sources)
-  const problems = [...typeErrors(sources), ...lint.problems]
   const fixed = new Map(lint.fixed)
 
-  // Look fixes keep every line where it was, so the lint's line numbers still hold.
   for (const [path, text] of sources) {
     if (!isSource(path) || !path.endsWith(".tsx")) continue
     const before = fixed.get(path) ?? text
@@ -61,7 +48,9 @@ export function check(sources: Sources): Checked {
     if (after !== before) fixed.set(path, after)
   }
 
-  const appFiles = new Map([...sources].flatMap(([path, text]) => (path.startsWith(NODE_MODULES) ? [] : [[path, fixed.get(path) ?? text] as const])))
+  const updated = new Map([...sources].map(([path, text]) => [path, fixed.get(path) ?? text] as const))
+  const problems = [...typeErrors(updated), ...lint.problems]
+  const appFiles = new Map([...updated].flatMap(([path, text]) => (path.startsWith(NODE_MODULES) ? [] : [[path, text] as const])))
 
   return {
     problems:
@@ -77,21 +66,19 @@ function typeErrors(sources: Sources): string[] {
   const files: Record<string, string> = {}
 
   for (const [path, text] of sources) {
-    if (isSource(path) || (path.startsWith(NODE_MODULES) && DECLARATION.test(path))) files[`${ROOT}/${path}`] = text
+    if (isSource(path) || (path.startsWith(NODE_MODULES) && DECLARATION.test(path))) files[`${APP_ROOT}/${path}`] = text
   }
 
-  const roots = [...sources.keys()].flatMap((path) => (isSource(path) ? [`${ROOT}/${path}`] : []))
+  const roots = [...sources.keys()].flatMap((path) => (isSource(path) ? [`${APP_ROOT}/${path}`] : []))
   let stderr = ""
 
-  // A fresh instance each time, its memory given back once it's done: tsrs keeps process-wide
-  // state, and WebAssembly memory never shrinks. It runs to the end without yielding, so two
-  // projects in one isolate never check at once.
-  const result = runTsc(tsrs, makeRequest([...roots, ...COMPILER_ARGS], { cwd: ROOT, json: true }), memoryFileSystem(files), {
+  // Instantiate tsrs per check so WebAssembly linear memory is reclaimed after each run.
+  const result = runTsc(tsrs, makeRequest([...roots, ...COMPILER_ARGS], { cwd: APP_ROOT, json: true }), memoryFileSystem(files), {
     env: { TSRS_FAST: "1" },
-    stderr: (chunk) => (stderr += new TextDecoder().decode(chunk)),
+    stderr: (chunk) => (stderr += decoder.decode(chunk)),
   })
 
-  // 5: it crashed (out of memory, or a stack overflow on very deep code).
+  // tsrs exits with code 5 on OOM or stack overflow.
   if (result.exitCode === 5) return [`The type check couldn't finish: ${stderr.trim().slice(0, 500)}`]
 
   return parseReply(result.reply).filter((diagnostic) => diagnostic.category === 1).map(describe)
@@ -103,10 +90,9 @@ function describe(diagnostic: Diagnostic): string {
   if (diagnostic.fileName === undefined || diagnostic.startPosition === undefined) return message
   const { line, character } = diagnostic.startPosition
 
-  return `${diagnostic.fileName.slice(ROOT.length + 1)}:${line + 1}:${character + 1} ${message}`
+  return `${diagnostic.fileName.slice(APP_ROOT.length + 1)}:${line + 1}:${character + 1} ${message}`
 }
 
-// A message and its chain, indented as TypeScript prints them.
 function flatten(diagnostic: Diagnostic, depth: number): string {
   const chain = (diagnostic.messageChain ?? []).map((next) => `\n${"  ".repeat(depth + 1)}${flatten(next, depth + 1)}`)
 
@@ -117,8 +103,7 @@ const linter = new Linter({ configType: "flat" })
 
 const ANTI_SLOP = withoutOptionChecks(
   // SAFETY: an ESLint plugin at runtime (eslintCompatPlugin adds `create`). oxlint's context type
-  // still lists methods ESLint 10 removed (getFilename, getSourceCode…), so the types don't
-  // overlap; none of the rules calls them (checked when the rules were copied).
+  // lists methods ESLint 10 removed, so the types don't overlap; none of the rules calls them.
   // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- two libraries' plugin types, bridged once
   antiSlop as unknown as ESLintPlugin,
 )
@@ -131,8 +116,7 @@ const PLUGINS = {
 
 type ESLintPlugin = NonNullable<Linter.Config["plugins"]>[string]
 
-// ESLint checks rule options with code it generates at runtime, which Workers forbid. No rule here
-// takes options, so there is nothing to check.
+// ESLint validates rule option schemas via runtime codegen (ajv), which Workers forbid.
 function withoutOptionChecks(plugin: ESLintPlugin): ESLintPlugin {
   const rules = Object.fromEntries(
     Object.entries(plugin.rules ?? {}).map(([name, rule]) => [name, { ...rule, meta: { ...rule.meta, schema: false as const } }]),
@@ -166,7 +150,6 @@ function lintErrors(sources: Sources): Omit<Checked, "look"> {
 
   for (const [path, text] of sources) {
     if (!isSource(path)) continue
-    // Reports what's left after the fixes, at its place in the fixed source.
     const result = linter.verifyAndFix(text, LINT_CONFIG, { filename: path })
 
     if (result.fixed) fixed.set(path, result.output)

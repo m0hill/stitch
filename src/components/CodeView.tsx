@@ -3,28 +3,24 @@ import { FileTree, useFileTree } from "@pierre/trees/react"
 import { ChevronDown } from "lucide-react"
 import { useEffect, useState, type CSSProperties } from "react"
 import { appFiles } from "../lib/project"
-import { paths, type AppFileText } from "../protocol"
-import { APP_LAYOUT, contentType } from "../worker/app/layout"
+import { paths, type AppFiles } from "../protocol"
 import { useTheme } from "./Theme"
 
-const FIRST_FILE = APP_LAYOUT.main
-
-// The tree draws in its own shadow root; these carry the page's colours into it.
+// FileTree renders inside a shadow root; these CSS variables forward the page theme into it.
 const TREE_COLORS: CSSProperties = {
   "--trees-bg-override": "var(--color-surface)",
   "--trees-fg-override": "var(--color-foreground)",
   "--trees-fg-muted-override": "var(--color-muted)",
   "--trees-bg-muted-override": "var(--color-raised)",
   "--trees-border-color-override": "var(--color-border)",
-  "--trees-accent-override": "var(--color-ink)",
+  "--trees-accent-override": "var(--ink)",
 }
 
 export function CodeView({ id, version }: { id: string; version: string }) {
-  // Undefined until they've loaded.
-  const [files, setFiles] = useState<AppFileText[]>()
+  const [data, setData] = useState<AppFiles>()
   const [failed, setFailed] = useState(false)
-  const [selected, setSelected] = useState<string>(FIRST_FILE)
-  // On a phone the tree takes the code's place while a file is picked.
+  const [retry, setRetry] = useState(0)
+  const [selected, setSelected] = useState<string>()
   const [browsing, setBrowsing] = useState(false)
   const theme = useTheme()
 
@@ -32,10 +28,8 @@ export function CodeView({ id, version }: { id: string; version: string }) {
     paths: [],
     initialExpansion: "open",
     flattenEmptyDirectories: true,
-    initialSelectedPaths: [FIRST_FILE],
-    // Selecting a folder only opens it; the file shown stays.
-    onSelectionChange: (paths) => {
-      const file = paths.find((path) => !path.endsWith("/"))
+    onSelectionChange: (selectedPaths) => {
+      const file = selectedPaths.find((path) => !path.endsWith("/"))
 
       if (file === undefined) return
       setSelected(file)
@@ -43,15 +37,16 @@ export function CodeView({ id, version }: { id: string; version: string }) {
     },
   })
 
-  // Every file with its text in one request, so picking another file needs none.
   useEffect(() => {
     let current = true
     appFiles(id).then(
       (loaded) => {
         if (!current) return
-        setFiles(loaded)
+        setData(loaded)
         setFailed(false)
-        model.resetPaths(loaded.map((file) => file.path))
+        model.resetPaths(loaded.files.map((file) => file.path))
+
+        if (model.getSelectedPaths().length === 0) model.getItem(loaded.main)?.select()
       },
       () => {
         if (current) setFailed(true)
@@ -61,10 +56,24 @@ export function CodeView({ id, version }: { id: string; version: string }) {
     return () => {
       current = false
     }
-  }, [id, version, model])
+  }, [id, version, retry, model])
 
-  if (files === undefined) return failed ? <div className="grid size-full place-items-center text-muted">Couldn't load the code.</div> : null
-  const file = files.find((candidate) => candidate.path === selected) ?? files[0]
+  const retryButton = (
+    <button type="button" onClick={() => setRetry((n) => n + 1)} className="link cursor-pointer font-medium text-foreground">
+      Try again
+    </button>
+  )
+
+  if (data === undefined) {
+    return failed ? (
+      <div className="grid size-full place-items-center text-muted">
+        <p>Couldn't load the code. {retryButton}</p>
+      </div>
+    ) : null
+  }
+
+  const active = selected ?? data.main
+  const file = data.files.find((candidate) => candidate.path === active) ?? data.files[0]
 
   if (file === undefined) {
     return (
@@ -89,18 +98,8 @@ export function CodeView({ id, version }: { id: string; version: string }) {
         <FileTree model={model} style={TREE_COLORS} className="size-full" />
       </div>
       <div className={`scrollbar-thin min-h-0 min-w-0 flex-1 overflow-auto ${browsing ? "max-sm:hidden" : ""}`}>
-        {failed && <p className="border-b border-border px-4 py-2 text-sm text-muted">Couldn't load the latest code: this may be out of date.</p>}
-        {file.text === null ? (
-          <div className="grid min-h-full place-items-center p-6 text-sm text-muted">
-            {contentType(file.path).startsWith("image/") ? (
-              <img src={paths.file(id, file.path, version)} alt={file.path} className="max-h-full max-w-full" />
-            ) : (
-              <a href={paths.file(id, file.path, version)} download>
-                Download {file.path}
-              </a>
-            )}
-          </div>
-        ) : (
+        {failed && <p className="border-b border-border px-4 py-2 text-sm text-muted">Couldn't load the latest code: this may be out of date. {retryButton}</p>}
+        {file.kind === "text" ? (
           <File
             file={{ name: file.path, contents: file.text }}
             options={{
@@ -111,6 +110,16 @@ export function CodeView({ id, version }: { id: string; version: string }) {
               overflow: "scroll",
             }}
           />
+        ) : (
+          <div className="grid min-h-full place-items-center p-6 text-sm text-muted">
+            {file.kind === "image" ? (
+              <img src={paths.file(id, file.path, version)} alt={file.path} className="max-h-full max-w-full" />
+            ) : (
+              <a href={paths.file(id, file.path, version)} download>
+                Download {file.path}
+              </a>
+            )}
+          </div>
         )}
       </div>
     </div>

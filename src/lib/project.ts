@@ -1,21 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { openSocket, takeEarlySocket } from "../early-socket"
+import {
+  appFilesResponse,
+  newProjectId,
+  parseServerMessage,
+  paths,
+  SOCKET_DELETED,
+  type AppFiles,
+  type Attachment,
+  type ClientMessage,
+  type ProjectState,
+  type PublishRequest,
+  type Settings,
+} from "../protocol"
+import { fetchJson, fetchRefusal } from "./http"
 import { lookAtApp } from "./look"
 import { reloadOutdated } from "./outdated"
-import { openSocket, takeEarlySocket } from "../early-socket"
-import { fetchJson, fetchRefusal } from "./http"
-import { appFileTexts, parseServerMessage, paths, type AppFileText, type Attachment, type ClientMessage, type ProjectState, type PublishRequest, type Settings } from "../protocol"
 
-// The first message of a project started on the home page, waiting for the builder page to send
-// it. Kept in memory, so reloading the builder doesn't send it again.
 const firstMessages = new Map<string, ClientMessage[]>()
 
-function newProjectId(): string {
-  // Not crypto.randomUUID: it only exists on https and localhost, and this is also opened over
-  // plain http (a Tailscale address).
-  return Array.from(crypto.getRandomValues(new Uint8Array(10)), (byte) => byte.toString(16).padStart(2, "0")).join("")
-}
-
-/** Makes a project whose first message is `text`, for the builder page to open; `settings` undefined keeps the default. */
 export function startProject(text: string, images: Attachment[], settings: Settings | undefined): string {
   const id = newProjectId()
   const prompt: ClientMessage = { type: "prompt", text, images }
@@ -24,10 +27,6 @@ export function startProject(text: string, images: Attachment[], settings: Setti
   return id
 }
 
-/**
- * Project `id`, live: `project` is undefined until the project first says how it is, and
- * `connected` says whether the socket is open now.
- */
 export function useProject(id: string) {
   const [project, setProject] = useState<ProjectState>()
   const [connected, setConnected] = useState(false)
@@ -46,7 +45,7 @@ export function useProject(id: string) {
 
     if (first !== undefined) {
       firstMessages.delete(id)
-      queue.current.push(...first.map((message) => JSON.stringify(message)))
+      queue.current = first.map((message) => JSON.stringify(message))
     }
 
     let closed = false
@@ -54,14 +53,15 @@ export function useProject(id: string) {
     let timer: ReturnType<typeof setTimeout> | undefined
 
     const receive = (data: string) => {
+      if (closed) return
       const message = parseServerMessage(data)
 
-      // Our own server: a message this page can't read is from a newer deploy.
       if (message === undefined) return reloadOutdated()
 
       if (message.type === "state") return setProject(message)
-      // Queued if the socket drops meanwhile: the project waits for it a while.
-      void lookAtApp(id, message).then((looked) => send({ type: "looked", id: message.id, looked }))
+      void lookAtApp(id, message).then((looked) => {
+        if (!closed) send({ type: "looked", id: message.id, looked })
+      })
     }
 
     const connect = () => {
@@ -83,9 +83,11 @@ export function useProject(id: string) {
 
       for (const data of early?.messages ?? []) receive(data)
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         if (closed) return
         setConnected(false)
+
+        if (event.code === SOCKET_DELETED.code && event.reason === SOCKET_DELETED.reason) return
         attempt += 1
         timer = setTimeout(connect, Math.min(500 * 2 ** attempt, 8000))
       }
@@ -96,7 +98,15 @@ export function useProject(id: string) {
     return () => {
       closed = true
       clearTimeout(timer)
-      socket.current?.close()
+      const ws = socket.current
+      socket.current = null
+
+      if (ws !== null) {
+        ws.onopen = null
+        ws.onmessage = null
+        ws.onclose = null
+        ws.close()
+      }
     }
   }, [id, send])
 
@@ -110,12 +120,9 @@ export function useProject(id: string) {
   }
 }
 
-/** Every file of the app, with the text of each text file: one request for the whole code view. */
-export const appFiles = (id: string): Promise<AppFileText[]> => fetchJson(paths.files(id), appFileTexts)
+export const appFiles = (id: string): Promise<AppFiles> => fetchJson(paths.files(id), appFilesResponse)
 
-/** Publishes the app as it is now at `address`; resolves to the reason when it can't. */
 export const publish = (id: string, address: string) =>
   fetchRefusal(paths.publish(id), { method: "POST", body: JSON.stringify({ address } satisfies PublishRequest) })
 
-/** Unpublishes the app; resolves to the reason when it can't. */
 export const unpublish = (id: string) => fetchRefusal(paths.publish(id), { method: "DELETE" })

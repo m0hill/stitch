@@ -1,13 +1,10 @@
 import { useEffect, useId, useState, type CSSProperties } from "react"
 import type { Ink } from "../brand"
-import { inkStyle } from "../lib/voice"
 import { fetchJson } from "../lib/http"
+import { inkStyle } from "../lib/voice"
 import { modelOptions, paths, settingsFor, THINKING, THINKING_LEVELS, type ModelOption, type Settings, type Thinking } from "../protocol"
 import { usePopoverPlace } from "./ui"
 
-// Each model is printed in its own cut of Allo and its own ink, by its place in the list: the
-// first light and sharp, the next heavier and rounder. The thinking slider takes the model's ink,
-// and its level's name gets heavier as it climbs.
 const LOOKS: readonly { ink: Ink; weight: number; rond: number }[] = [
   { ink: "green", weight: 460, rond: 0 },
   { ink: "orange", weight: 660, rond: 50 },
@@ -21,15 +18,12 @@ const cut = (index: number): CSSProperties => ({ fontWeight: lookAt(index).weigh
 
 const step = (level: Thinking) => THINKING_LEVELS.indexOf(level)
 
-/** How far along `levels` `thinking` is, as a percentage. */
 const fillOf = (levels: readonly Thinking[], thinking: Thinking) => (levels.length === 1 ? 100 : (levels.indexOf(thinking) / (levels.length - 1)) * 100)
 
-// Asked once per page load: what's on offer changes only when Stitch is redeployed or reconfigured.
 let loading: Promise<ModelOption[]> | undefined
 
 const loadOptions = () => (loading ??= fetchJson(paths.models, modelOptions))
 
-/** The models on offer, once they've loaded. */
 function useModelOptions(): ModelOption[] | undefined {
   const [options, setOptions] = useState<ModelOption[]>()
 
@@ -42,10 +36,8 @@ function useModelOptions(): ModelOption[] | undefined {
   return options
 }
 
-/** `settings` undefined means the default: the first model, at its own default level. */
 type Props = { settings: Settings | undefined; onChange: (settings: Settings) => void }
 
-/** The model that builds the app and how hard it thinks: a button that opens a panel. */
 export function ModelPicker({ settings, onChange }: Props) {
   const options = useModelOptions()
 
@@ -58,13 +50,9 @@ function Picker({ options, settings, onChange }: PickerProps) {
   const id = useId()
   const at = Math.max(0, options.findIndex((option) => option.id === settings.model))
   const model = options[at] ?? options[0]
+  const { button, style: place, onToggle } = usePopoverPlace("above")
 
-  const { button, style: place, onToggle } = usePopoverPlace((box) => ({
-    bottom: innerHeight - box.top + 10,
-    right: Math.max(12, innerWidth - box.right),
-    top: "auto",
-    left: "auto",
-  }))
+  if (model === undefined) return null
 
   return (
     <>
@@ -72,14 +60,14 @@ function Picker({ options, settings, onChange }: PickerProps) {
         ref={button}
         type="button"
         popoverTarget={id}
-        aria-label={`Model: ${model?.name}, thinking: ${THINKING[settings.thinking]}`}
+        aria-label={`Model: ${model.name}, thinking: ${THINKING[settings.thinking]}`}
         style={inkStyle(lookAt(at).ink)}
         className="morph flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-full px-3 disabled:pointer-events-none can-hover:hover:bg-raised"
       >
         <span style={cut(at)} className="morph text-[15px] leading-none whitespace-nowrap">
-          {model?.name}
+          {model.name}
         </span>
-        <Meter levels={model?.levels ?? []} settings={settings} />
+        <Meter levels={model.levels} settings={settings} />
       </button>
 
       <div
@@ -90,35 +78,35 @@ function Picker({ options, settings, onChange }: PickerProps) {
         className="fixed m-0 w-[min(17rem,calc(100vw-1.5rem))] rounded-2xl border border-line bg-surface p-2 text-foreground shadow-xl"
       >
         {options.length > 1 && (
-        <div
-          role="radiogroup"
-          aria-label="Model"
-          style={{ gridTemplateColumns: `repeat(${Math.min(options.length, 3)}, minmax(0, 1fr))` }}
-          className="grid gap-1"
-        >
-          {options.map((option, index) => {
-            const picked = option.id === settings.model
+          <div
+            role="radiogroup"
+            aria-label="Model"
+            style={{ gridTemplateColumns: `repeat(${Math.min(options.length, 3)}, minmax(0, 1fr))` }}
+            className="grid gap-1"
+          >
+            {options.map((option, index) => {
+              const picked = option.id === settings.model
 
-            return (
-              <button
-                key={option.id}
-                type="button"
-                role="radio"
-                aria-checked={picked}
-                onClick={() => onChange(settingsFor(options, { model: option.id, thinking: settings.thinking }))}
-                style={{ ...inkStyle(lookAt(index).ink), ...cut(index) }}
-                className={`morph cursor-pointer truncate rounded-xl px-1 py-2.5 text-base leading-none active:scale-[0.97] ${
-                  picked ? "bg-ink text-on-ink" : "bg-raised text-muted can-hover:hover:text-foreground"
-                }`}
-              >
-                {option.name}
-              </button>
-            )
-          })}
-        </div>
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={picked}
+                  onClick={() => onChange(settingsFor(options, { model: option.id, thinking: settings.thinking }))}
+                  style={{ ...inkStyle(lookAt(index).ink), ...cut(index) }}
+                  className={`morph cursor-pointer truncate rounded-xl px-1 py-2.5 text-base leading-none active:scale-[0.97] ${
+                    picked ? "bg-ink text-on-ink" : "bg-raised text-muted can-hover:hover:text-foreground"
+                  }`}
+                >
+                  {option.name}
+                </button>
+              )
+            })}
+          </div>
         )}
 
-        <ThinkingSlider levels={model?.levels ?? []} settings={settings} onChange={onChange} />
+        <ThinkingSlider levels={model.levels} settings={settings} onChange={onChange} />
       </div>
     </>
   )
@@ -168,7 +156,6 @@ function ThinkingSlider({ levels, settings, onChange }: SliderProps) {
   )
 }
 
-/** The thinking level as a short filled track, for the button. */
 function Meter({ levels, settings }: { levels: readonly Thinking[]; settings: Settings }) {
   const fill = fillOf(levels, settings.thinking)
 

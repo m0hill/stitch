@@ -1,16 +1,17 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
 import { X } from "lucide-react"
 import { useState, useSyncExternalStore } from "react"
+import type { Ink } from "../brand"
 import { ConnectChatGpt, useChatGpt } from "../components/ChatGpt"
 import { Composer, EMPTY_DRAFT, type Draft } from "../components/Composer"
-import { ModelPicker } from "../components/ModelPicker"
 import { Wordmark } from "../components/Logo"
+import { ModelPicker } from "../components/ModelPicker"
 import { ThemeToggle } from "../components/Theme"
 import { iconButtonClass } from "../components/ui"
-import { startProject } from "../lib/project"
-import { paths, type Settings } from "../protocol"
 import { shownTitle, timeAgo, useApps } from "../lib/apps"
+import { startProject } from "../lib/project"
 import { inkStyle, voiceStyle } from "../lib/voice"
+import { paths, type Settings } from "../protocol"
 
 export const Route = createFileRoute("/")({ component: Home })
 
@@ -25,7 +26,6 @@ const IDEAS = [
 const greeting = (hour: number) =>
   hour < 5 ? "Still up?" : hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening."
 
-// The greeting depends on the reader's clock, so the server's render says plain "Hello.".
 const useGreeting = () =>
   useSyncExternalStore(
     () => () => {},
@@ -35,20 +35,34 @@ const useGreeting = () =>
 
 const beat = (word: number) => 260 + word * 110
 
-const QUESTION: readonly (readonly [string, number, number, string?])[] = [
+const QUESTION: readonly (readonly [string, number, number, string?, Ink?])[] = [
   ["What", 820, 100],
   ["shall", 220, 0],
   ["we", 540, 40],
-  ["make", 760, 100, "text-ink-text [--ink:var(--color-riso-pink)]"],
+  ["make", 760, 100, "text-ink-text", "pink"],
   ["today?", 700, 100, "-rotate-2 rounded-xl bg-riso-yellow px-2 text-on-ink italic"],
 ]
 
-function Word({ children, weight, rond, delay, className = "" }: { children: string; weight: number; rond: number; delay: number; className?: string | undefined }) {
+function Word({
+  children,
+  weight,
+  rond,
+  delay,
+  className = "",
+  ink,
+}: {
+  children: string
+  weight: number
+  rond: number
+  delay: number
+  className?: string | undefined
+  ink?: Ink | undefined
+}) {
   return (
     <>
       <span
         className={`inflate ${className}`}
-        style={{ "--to-weight": weight, "--to-rond": rond, animationDelay: `${delay}ms` }}
+        style={{ "--to-weight": weight, "--to-rond": rond, animationDelay: `${delay}ms`, ...(ink === undefined ? undefined : inkStyle(ink)) }}
       >
         {children}
       </span>{" "}
@@ -65,6 +79,8 @@ function Home() {
   const [settings, setSettings] = useState<Settings>()
   const hello = useGreeting().split(" ")
   const chatgpt = useChatGpt()
+  const connected = chatgpt.state?.connected === true
+  const disconnected = chatgpt.state?.connected === false
 
   const start = ({ text, images }: Draft) => {
     void navigate({ to: "/project/$id", params: { id: startProject(text, images, settings) } })
@@ -93,25 +109,27 @@ function Home() {
               ))}
             </span>
             <span className="text-5xl leading-[1.02] tracking-tight sm:text-7xl">
-              {QUESTION.map(([word, weight, rond, extra], index) => (
-                <Word key={word} weight={weight} rond={rond} delay={beat(hello.length + index)} className={extra}>
+              {QUESTION.map(([word, weight, rond, extra, ink], index) => (
+                <Word key={word} weight={weight} rond={rond} delay={beat(hello.length + index)} className={extra} ink={ink}>
                   {word}
                 </Word>
               ))}
             </span>
           </h1>
 
-          {chatgpt.state?.connected === false && <ConnectChatGpt state={chatgpt.state} onSignIn={chatgpt.signIn} onFinish={chatgpt.finish} />}
+          {disconnected && chatgpt.state !== undefined && (
+            <ConnectChatGpt state={chatgpt.state} onSignIn={chatgpt.signIn} onFinish={chatgpt.finish} />
+          )}
 
           <div className="max-w-2xl" style={inkStyle("pink")}>
             <Composer
               size="large"
               autoFocus
-              disabled={chatgpt.state?.connected !== true}
+              disabled={!connected}
               draft={draft}
               onChange={setDraft}
               placeholder={
-                chatgpt.state?.connected === false
+                disconnected
                   ? "Connect ChatGPT above to start building."
                   : "Describe an app in plain words: a to-do list that sorts tasks by how urgent they are…"
               }
@@ -124,7 +142,7 @@ function Home() {
                 <button
                   key={idea.label}
                   type="button"
-                  disabled={chatgpt.state?.connected !== true}
+                  disabled={!connected}
                   onClick={() => setDraft({ ...draft, text: idea.prompt })}
                   className="link cursor-pointer py-1 text-[15px] font-medium disabled:pointer-events-none disabled:opacity-40"
                 >

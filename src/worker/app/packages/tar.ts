@@ -1,6 +1,3 @@
-// Reads the files of a tar stream (an npm tarball, gunzipped) as they arrive, keeping only those
-// `keep` wants: a package's declarations, without holding the whole package in memory.
-
 const BLOCK = 512
 const decoder = new TextDecoder()
 
@@ -11,7 +8,6 @@ const field = (header: Uint8Array, start: number, length: number) => {
   return decoder.decode(end === -1 ? bytes : bytes.subarray(0, end))
 }
 
-// A pax header's "path=…" record, which holds names too long for the header.
 function paxPath(data: Uint8Array): string | undefined {
   for (const record of decoder.decode(data).split("\n")) {
     const match = /^\d+ path=(.*)$/.exec(record)
@@ -24,7 +20,6 @@ function paxPath(data: Uint8Array): string | undefined {
 
 export async function* readTar(stream: ReadableStream<Uint8Array>, keep: (path: string) => boolean): AsyncGenerator<{ path: string; text: string }> {
   let buffer = new Uint8Array(0)
-  // The entry being read: its header said how many bytes follow.
   let entry: { path: string; type: string; size: number; padded: number; parts: Uint8Array[]; keep: boolean } | undefined
   let longName: string | undefined
   let read = 0
@@ -42,7 +37,6 @@ export async function* readTar(stream: ReadableStream<Uint8Array>, keep: (path: 
         const header = buffer.subarray(offset, offset + BLOCK)
         offset += BLOCK
 
-        // Two empty blocks end the archive.
         if (header.every((byte) => byte === 0)) continue
         const size = Number.parseInt(field(header, 124, 12).trim() || "0", 8)
         const type = field(header, 156, 1)

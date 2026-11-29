@@ -6,44 +6,32 @@ import { finishSignIns, type ChatGptState } from "../protocol"
 import { PROVIDER } from "./models"
 import { Turns } from "./turns"
 
-// pi-ai finds its OAuth code (token refresh) through import.meta.url, which a bundled Worker lacks;
-// registering the flows statically, as pi's standalone Bun build does, sidesteps that.
+// pi-ai discovers OAuth refresh handlers via import.meta.url, which bundled Workers lack.
 registerBunOAuthFlows()
 
 type Credentials = Record<string, Credential>
 
 const KEY = "credentials"
 const PENDING_KEY = "sign-in"
-
 const DEVICE_KEY = "device"
 
-// Sign in with ChatGPT, as pi-ai's openai provider does it (auth/oauth/openai-chatgpt.js), which
-// doesn't export its parts. Its own flow waits in memory for the paste and listens on a local port,
-// neither of which lasts on a server: the object can be put to sleep while the owner is on OpenAI's
-// page. Here every step is one request, and what the next needs is kept in storage.
-//
-// OpenAI registers a new client for every sign-in and names it in the address it sends the browser
-// back to; the token then carries "chatgpt.tokens.use.direct", which lets it call the models.
+// Matches pi-ai's openai-chatgpt OAuth flow (not exported by pi-ai). OpenAI redirects to a local
+// callback URL that fails to load for remote servers, so the owner pastes the final URL back into Stitch.
 const AUTHORIZE_URL = "https://auth.openai.com/api/accounts/authorize"
 const TOKEN_URL = "https://auth.openai.com/api/accounts/oauth/token"
 const REDIRECT_URI = "http://127.0.0.1:1455/auth/callback"
 const RESOURCE = "https://api.openai.com/v1"
 const DIRECT_SCOPE = "chatgpt.tokens.use.direct"
 
-/** Refreshed this long before it runs out, so no request starts with a token about to expire. */
 const EXPIRY_MARGIN_MS = 3 * 60_000
-
-/** How long a started sign-in's page stays usable. */
 const SIGN_IN_MS = 15 * 60_000
 
-/** A sign-in waiting for the address the browser ended on. */
 type Pending = { url: string; state: string; verifier: string; startedAt: number }
 
 const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
 
 const randomText = (size: number) => base64url(crypto.getRandomValues(new Uint8Array(size)))
 
-/** `device` names this Stitch to OpenAI, the same every time it signs in. */
 async function startSignIn(device: string): Promise<Pending> {
   const verifier = randomText(32)
   const challenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))))
@@ -66,13 +54,10 @@ async function startSignIn(device: string): Promise<Pending> {
   return { url: url.toString(), state, verifier, startedAt: Date.now() }
 }
 
-// OpenAI's reply carries more than Stitch reads (the token type, ...): open.
 const tokens = compile(obj({ access_token: str(), refresh_token: str(), scope: str(), expires_in: num() }, { open: true }))
 
-/** A pasted address that can't finish the sign-in; another paste still can. */
 class BadPaste extends Error {}
 
-/** Trades the code in the address the browser ended on for a login. */
 async function finish(pending: Pending, address: string): Promise<Credential> {
   let callback: URL
 
@@ -123,14 +108,8 @@ async function finish(pending: Pending, address: string): Promise<Credential> {
   }
 }
 
-// The one place the ChatGPT login lives. Refreshing rotates the refresh token, so every project must
-// share this copy: two copies would refresh in turn and log each other out.
-//
-// The owner signs in from Stitch with "Sign in with ChatGPT". OpenAI sends the browser back to
-// 127.0.0.1:1455, where a local app would be listening; a server can't be, so the page there fails to
-// load and the owner pastes its address into Stitch, which finishes the login with it.
+// Single DO instance across all projects because OpenAI rotates refresh tokens on every refresh.
 export class AuthDO extends DurableObject<Env> {
-  // One write at a time, including the refresh request the callback makes.
   readonly #writes = new Turns()
 
   async #load(): Promise<Credentials> {
@@ -148,7 +127,6 @@ export class AuthDO extends DurableObject<Env> {
     }))
   }
 
-  // `fn` lives in the calling project's object; Workers RPC passes it as a stub.
   async modify(
     providerId: string,
     fn: (current: Credential | undefined) => Promise<Credential | undefined>,
@@ -164,7 +142,6 @@ export class AuthDO extends DurableObject<Env> {
     })
   }
 
-  // OpenAI wants the same id for this installation every time it signs in.
   async #device(): Promise<string> {
     const stored = await this.ctx.storage.get<string>(DEVICE_KEY)
 
@@ -195,14 +172,12 @@ export class AuthDO extends DurableObject<Env> {
     return { connected: false, signIn: pending === undefined ? undefined : { url: pending.url } }
   }
 
-  /** Starts a sign-in, or keeps the one going: its page works only with its own code. */
   async signIn(): Promise<ChatGptState> {
     if ((await this.#pending()) === undefined) await this.ctx.storage.put(PENDING_KEY, await startSignIn(await this.#device()))
 
     return await this.state()
   }
 
-  /** Finishes the sign-in with the address the browser ended on after signing in. */
   async finishSignIn(address: string): Promise<ChatGptState> {
     const pending = await this.#pending()
 
@@ -217,7 +192,6 @@ export class AuthDO extends DurableObject<Env> {
 
       return { connected: true }
     } catch (error) {
-      // A wrong paste can be fixed; anything else used up the code, so it takes a new sign-in.
       const message = error instanceof Error ? error.message : String(error)
 
       if (error instanceof BadPaste) return { connected: false, signIn: { url: pending.url, error: message } }
@@ -230,7 +204,7 @@ export class AuthDO extends DurableObject<Env> {
 
 type Credentialed = Pick<AuthDO, "read" | "list" | "modify" | "remove">
 
-// Passes only what RPC can carry: pi-ai also passes an AbortSignal, which it can't.
+// Drops the extra AbortSignal argument pi-ai passes, which Workers RPC cannot serialize.
 const storeOf = (auth: Credentialed): CredentialStore => ({
   read: (providerId) => auth.read(providerId),
   list: () => auth.list(),
@@ -240,17 +214,26 @@ const storeOf = (auth: Credentialed): CredentialStore => ({
 
 const authObject = (env: Env) => env.AUTH.get(env.AUTH.idFromName("global"))
 
-/** Every project's way to the one ChatGPT login. */
 export const credentials = (env: Env): CredentialStore => storeOf(authObject(env))
 
-/** Answers paths.chatgpt. */
 export async function chatgptRoute(request: Request, env: Env): Promise<Response> {
   const auth = authObject(env)
 
   if (request.method === "GET") return Response.json(await auth.state())
 
   if (request.method !== "POST") return new Response("Use GET or POST", { status: 405 })
-  const body: unknown = await request.json().catch(() => undefined)
+  const text = await request.text()
 
-  return Response.json(finishSignIns.check(body) ? await auth.finishSignIn(body.callback) : await auth.signIn())
+  if (text === "") return Response.json(await auth.signIn())
+  let body: unknown
+
+  try {
+    body = JSON.parse(text)
+  } catch {
+    return new Response("Send { callback }", { status: 400 })
+  }
+
+  if (!finishSignIns.check(body)) return new Response("Send { callback }", { status: 400 })
+
+  return Response.json(await auth.finishSignIn(body.callback))
 }

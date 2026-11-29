@@ -1,15 +1,6 @@
 @import "tailwindcss";
 @import "@pierre/words/styles.css" layer(components);
 
-/*
- * Printed like a risograph: neutral paper and black, plus one bright ink per app
- * (src/lib/voice.ts). The look is borrowed from hearth.
- */
-
-/*
- * Allo (SIL OFL), self-hosted. One variable file carries weight, optical size and roundness
- * (`ROND`, 0 sharp to 100 round). The one oblique is Bold, the only italic the UI sets.
- */
 @font-face {
   font-family: Allo;
   src: url("/fonts/AlloVariable.woff2") format("woff2");
@@ -26,19 +17,13 @@
   font-display: swap;
 }
 
-/*
- * Roundness is a number every element reads, so a class can change it and a transition can
- * animate it: `rond-0` is sharp, `rond-100` is soft.
- */
 @property --rond {
   syntax: "<number>";
   inherits: true;
   initial-value: 50;
 }
 
-/* The theme is `data-theme` on the root, set by src/components/Theme.tsx before first paint. */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
-/* Hover-revealed controls stay visible on touch screens, which cannot hover. */
 @custom-variant can-hover (@media (hover: hover) and (pointer: fine));
 
 @theme {
@@ -57,7 +42,6 @@
   --color-primary-foreground: oklch(98.5% 0 0);
   --color-danger: oklch(52% 0.2 27);
   --color-ring: oklch(20.5% 0 0);
-  /* Text set on any ink. */
   --color-on-ink: oklch(19% 0 0);
 
   --font-sans: Allo, ui-sans-serif, system-ui, sans-serif;
@@ -66,10 +50,7 @@
   --animate-rise: rise 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
-/*
- * Riso inks: bright enough to fill behind dark text in both themes. Their chroma and hue are
- * src/brand.ts's INKS, which the sign-in page reads.
- */
+/* Values mirror INKS in src/brand.ts (read by the standalone login page). */
 @theme static {
   --color-riso-pink: oklch(74% 0.19 354);
   --color-riso-orange: oklch(76% 0.17 50);
@@ -77,11 +58,6 @@
   --color-riso-green: oklch(80% 0.18 145);
 }
 
-/*
- * The current ink. `--ink` is set per app (src/lib/voice.ts) on any element, so
- * these are inlined into utilities and resolve where they are used. `ink` is the fill,
- * `ink-text` is the ink dark enough to read as text.
- */
 @theme inline {
   --color-ink: var(--ink);
   --color-ink-text: oklch(from var(--ink) var(--ink-text-l) clamp(0, c, 0.2) h);
@@ -100,7 +76,6 @@
     --ink-text-l: 52%;
   }
 
-  /* Dark: neutral near-black, never blue. */
   :root[data-theme="dark"] {
     color-scheme: dark;
     --color-background: oklch(14.5% 0 0);
@@ -121,7 +96,6 @@
 
   body {
     min-height: 100dvh;
-    /* Nothing may push the page sideways; wide things scroll inside themselves. */
     overflow-x: clip;
     background-color: var(--color-background);
     color: var(--color-foreground);
@@ -154,15 +128,11 @@
   }
 
   ::selection {
-    background: var(--color-ink);
+    background: var(--ink);
     color: var(--color-on-ink);
   }
 }
 
-/*
- * The chrome around the apps: small, sharp capitals with the case-sensitive punctuation
- * lifted, set against the round faces of the names.
- */
 @utility label {
   --rond: 0;
   font-size: 0.8125rem;
@@ -177,10 +147,6 @@
   --rond: --value(integer);
 }
 
-/*
- * An app's own cut of Allo (see src/lib/voice.ts): its name is set in it, and the builder's side
- * of its chat shares the roundness.
- */
 @utility voice {
   --rond: var(--voice-rond, 70);
   font-weight: var(--voice-weight, 760);
@@ -219,7 +185,6 @@
   }
 }
 
-/* Page side padding that also clears the notch in landscape. */
 @utility gutter {
   padding-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right));
 
@@ -229,10 +194,6 @@
 }
 
 @layer components {
-  /*
-   * A word that inks in: it arrives thin and sharp and settles into its own weight and
-   * roundness. Set `--to-weight` and `--to-rond`; stagger with `animation-delay`.
-   */
   .inflate {
     display: inline-block;
     --rond: var(--to-rond, 50);
@@ -263,16 +224,11 @@
     animation: slide 1.1s ease-in-out infinite;
   }
 
-  /* Chat replies: closer spacing than an article's. */
   .reply :where(p, ul, ol, blockquote, table, [data-markdown="code-block"]) {
     margin-block: 0.6em;
   }
 
-  /*
-   * The thinking slider: a thick track filled with the ink up to the knob (`--fill`), and a knob
-   * that swells while held. At the top (`data-max`) the fill shimmers and the knob glows. It reads
-   * `--ink` itself: `--color-ink` resolves where it's defined, at the root, not on the panel.
-   */
+  /* Reads --ink directly: --color-ink resolves at :root rather than the local popover scope. */
   .thinking-slider {
     display: block;
     width: 100%;

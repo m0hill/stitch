@@ -1,11 +1,7 @@
-// The builder's steps, in the words the chat shows. worker/tools.ts makes one of each tool call it
-// sees: an action and, for most, a target (a file's path in the app, a request, a device, a skill).
-
-/** `short`: how a summary of several steps names a target (a file by its name alone). */
 type Words = { doing: (target: string | undefined) => string; done: (targets: string[]) => string; short?: (target: string) => string }
 
 const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1)
-const files = (paths: string[]) => (paths.length === 1 ? (paths[0] ?? "") : `${paths.length} files`)
+const files = (paths: string[]) => (paths.length === 0 ? "a file" : paths.length === 1 ? (paths[0] ?? "") : `${paths.length} files`)
 
 const WORDS = {
   look: {
@@ -18,16 +14,19 @@ const WORDS = {
   data: { doing: () => "Working on the data", done: () => "Worked on the data" },
   try: {
     doing: (request) => `Trying ${request ?? "the app"}`,
-    done: (requests) => (requests.length === 1 ? `Tried ${requests[0] ?? ""}` : `Tried ${requests.length} things`),
+    done: (requests) => (requests.length === 0 ? "Tried the app" : requests.length === 1 ? `Tried ${requests[0] ?? ""}` : `Tried ${requests.length} things`),
   },
   see: {
     doing: (device) => `Looking at the app${device === undefined ? "" : ` on ${device}`}`,
     done: (devices) => (devices.length === 0 ? "Looked at the app" : `Looked at the app on ${devices.join(" and ")}`),
   },
-  learn: { doing: (skill) => `Reading up on ${skill ?? "a skill"}`, done: (skills) => `Read up on ${skills.join(", ")}` },
+  learn: {
+    doing: (skill) => `Reading up on ${skill ?? "a skill"}`,
+    done: (skills) => (skills.length === 0 ? "Read up on a skill" : `Read up on ${skills.join(", ")}`),
+  },
 } satisfies Record<string, Words>
 
-export type StepAction = keyof typeof WORDS
+type StepAction = keyof typeof WORDS
 
 export const STEPS: Record<StepAction, Words> = WORDS
 

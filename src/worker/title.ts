@@ -6,7 +6,6 @@ import { STREAM } from "./models"
 const TITLE_PROMPT =
   "Name the app this person wants built, in 2 to 4 plain words, like a project title: \"Morning habit tracker\", \"Bakery website\". Sentence case, no quotes, no full stop. Reply with the name only."
 
-/** The project's name, in the project's SQLite: empty until the person first says something. */
 export class ProjectTitle {
   readonly #db: DurableObjectSqliteDatabase
   #value: string
@@ -27,18 +26,18 @@ export class ProjectTitle {
     return this.#value
   }
 
-  /**
-   * Names an unnamed project after the person's message: its first line at once, then the model's
-   * name for it, passed to `renamed` when it comes. Failing leaves the first line as the name.
-   */
-  async nameFrom(prompt: string, models: Models, model: ModelRef, renamed: () => void): Promise<void> {
-    if (this.#value !== "" || prompt.trim() === "") return
+  async nameFrom(prompt: string, models: Models, model: ModelRef, renamed: () => Promise<void> | void): Promise<{ naming?: Promise<void> }> {
+    if (this.#value !== "" || prompt.trim() === "") return {}
     this.#value = firstLine(prompt)
     await this.#db.run("INSERT INTO project_title (title) VALUES (?)", this.#value)
 
-    void this.#ask(prompt, models, model)
-      .then((named) => named && renamed())
-      .catch(console.error)
+    return {
+      naming: this.#ask(prompt, models, model)
+        .then(async (named) => {
+          if (named) await renamed()
+        })
+        .catch(console.error),
+    }
   }
 
   async #ask(prompt: string, models: Models, ref: ModelRef): Promise<boolean> {

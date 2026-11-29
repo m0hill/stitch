@@ -1,8 +1,6 @@
 import { APP_LAYOUT, outputPath, publicUrl } from "./layout"
 import TEMPLATE_PACKAGES from "./packages/template.json"
 
-// The page's theme until the builder gives the app its own: plain on purpose, with the names the
-// design skill and the look checks use.
 const PLACEHOLDER_THEME = `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" />
     <style type="text/tailwindcss">
       @theme {
@@ -24,14 +22,11 @@ const PLACEHOLDER_THEME = `<link rel="stylesheet" href="https://fonts.googleapis
       }
     </style>`
 
-// What every app starts as: a React page styled with Tailwind, and a small Hono server. src/lib
-// holds what the checker's rules (no useState, no effects) point the agent to.
 export const appTemplate = () => ({
   [APP_LAYOUT.manifest]: `${JSON.stringify(
     {
       private: true,
       type: "module",
-      // Built ahead with Stitch (scripts/packages.ts), so a new app needs nothing from the internet.
       dependencies: TEMPLATE_PACKAGES.dependencies,
       devDependencies: TEMPLATE_PACKAGES.devDependencies,
     },

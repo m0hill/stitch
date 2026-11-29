@@ -1,7 +1,7 @@
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai"
-import { IMAGE_TYPES, type Attachment } from "../../protocol"
-import { APP_ROOT, type SqliteFs } from "../vfs"
-import { APP_LAYOUT, publicUrl } from "./layout"
+import { IMAGE_TYPES, type Attachment } from "../protocol"
+import { APP_LAYOUT, APP_ROOT, publicUrl } from "./app/layout"
+import type { SqliteFs } from "./vfs"
 
 const FOLDER = `${APP_LAYOUT.public}images/`
 
@@ -10,10 +10,6 @@ const extensionOf = (mimeType: Attachment["file"]["mimeType"]) =>
 
 export const fromBase64 = (data: string) => Uint8Array.from(atob(data), (char) => char.charCodeAt(0))
 
-/**
- * Saves the images the person attached as files in the app, named after the names they had, and
- * returns what the builder gets of each: a note saying where its file is, then its view.
- */
 export async function saveAttachments(fs: SqliteFs, attachments: Attachment[]): Promise<(TextContent | ImageContent)[]> {
   const parts: (TextContent | ImageContent)[] = []
 

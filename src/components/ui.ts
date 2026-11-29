@@ -26,18 +26,21 @@ export const iconButtonClass = (
 ) =>
   `grid shrink-0 cursor-pointer place-items-center rounded-full select-none disabled:pointer-events-none ${iconVariants[variant]} ${iconSizes[size]}`
 
-/**
- * A popover beside the button that opens it. Popovers open in the top layer, so it's placed by
- * hand: `place` positions it from the button's box each time it opens.
- */
-export function usePopoverPlace(place: (button: DOMRect) => CSSProperties) {
+export function usePopoverPlace(side: "above" | "below") {
   const button = useRef<HTMLButtonElement>(null)
   const [style, setStyle] = useState<CSSProperties>()
 
   const onToggle = (event: ToggleEvent<HTMLDivElement>) => {
     const box = button.current?.getBoundingClientRect()
 
-    if (event.newState === "open" && box !== undefined) setStyle(place(box))
+    if (event.newState !== "open" || box === undefined) return
+    const right = Math.max(12, innerWidth - box.right)
+
+    setStyle(
+      side === "above"
+        ? { bottom: innerHeight - box.top + 10, right, top: "auto", left: "auto" }
+        : { top: box.bottom + 8, right, left: "auto" },
+    )
   }
 
   return { button, style, onToggle }

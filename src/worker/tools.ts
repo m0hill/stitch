@@ -1,32 +1,24 @@
 import type { ToolCall } from "@earendil-works/pi-ai"
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable"
 import { createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools"
-import { arr, compile, nul, num, obj, oneOf, opt, str, union } from "@earendil-works/pi-schema"
+import { arr, compile, nul, num, obj, oneOf, opt, str, union, type Static } from "@earendil-works/pi-schema"
 import { LOOK, LOOK_DEVICES, type LookDevice, type Looked, type Step } from "../protocol"
 import type { AppDataDO } from "./app/database"
-import { APP_LAYOUT } from "./app/layout"
+import { APP_LAYOUT, APP_ROOT } from "./app/layout"
 import { SKILL_TOOL, skillTool } from "./skills"
-import { APP_ROOT, type SqliteFs } from "./vfs"
+import type { SqliteFs } from "./vfs"
 
 const readTool = createReadTool()
 const writeTool = createWriteTool()
 const editTool = createEditTool()
 
 export const LIST_FILES = "list_files"
-
 export const DATABASE_TOOL = "database"
-
 export const CALL_SERVER = "call_server"
-
 export const LOOK_AT_APP = "look_at_app"
 
-/** The tools that change the app's files. */
 export const FILE_CHANGING_TOOLS: ReadonlySet<string> = new Set([writeTool.name, editTool.name])
 
-/**
- * `serve` answers a request the way the app's server does, on the scratch database; `look` shows a
- * page of the app as a browser draws it.
- */
 export const builderTools = (
   fs: SqliteFs,
   database: DurableObjectStub<AppDataDO>,
@@ -34,16 +26,14 @@ export const builderTools = (
   look: (page: string, device: LookDevice) => Promise<Looked>,
 ): ToolRegistration[] => [readTool, writeTool, editTool, listFilesTool(fs), databaseTool(database), callServerTool(serve), lookTool(look), skillTool]
 
-// The arguments the chat names a step by. They stream in, so until one is whole it may be missing
-// or empty, and the step shows without its target.
 const filled = opt(str({ minLength: 1 }))
-const named = compile(obj({ path: filled, name: filled, device: filled }, { open: true }))
+const NamedSchema = obj({ path: filled, name: filled, device: filled }, { open: true })
+const named = compile(NamedSchema)
 
-type Named = { path?: string | undefined; name?: string | undefined; device?: string | undefined }
+type Named = Static<typeof NamedSchema>
 
 const inApp = (path: string | undefined) => path?.replace(new RegExp(`^${APP_ROOT}/`), "")
 
-// How the chat shows each tool's calls (steps.ts).
 const STEP_OF_TOOL = new Map<string, (args: Named) => Step>([
   [readTool.name, ({ path }) => ({ action: "look", target: inApp(path) })],
   [LIST_FILES, () => ({ action: "look" })],
@@ -55,7 +45,6 @@ const STEP_OF_TOOL = new Map<string, (args: Named) => Step>([
   [SKILL_TOOL, ({ name }) => ({ action: "learn", target: name })],
 ])
 
-/** A tool call as the chat shows it. */
 export function stepOf(name: string, args: ToolCall["arguments"]): Step | undefined {
   return STEP_OF_TOOL.get(name)?.(named.check(args) ? args : {})
 }
@@ -130,7 +119,6 @@ const callServerTool = (serve: (request: Request) => Promise<Response>) =>
       { open: true },
     ),
     execute: async ({ method = "GET", path, body }) => {
-      // A GET carries no body.
       const sent: RequestInit =
         body === undefined || method === "GET" ? { method } : { method, headers: { "Content-Type": "application/json" }, body }
 

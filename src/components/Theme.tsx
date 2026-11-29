@@ -3,8 +3,7 @@ import { useSyncExternalStore } from "react"
 import { PAPER } from "../brand"
 import { iconButtonClass } from "./ui"
 
-// Runs before first paint (inlined in the head, so it can use nothing from outside itself). The
-// choice is per device: stored when it differs from the system's, otherwise the system leads.
+// Serialized into <head> via Function.prototype.toString(), so this function must stay self-contained.
 function theme(paper: typeof PAPER) {
   const KEY = "stitch-theme"
   const meta = document.createElement("meta")
@@ -24,13 +23,13 @@ function theme(paper: typeof PAPER) {
     }
   }
 
-  const apply = () => {
-    const current = chosen() ?? systemTheme()
+  const apply = (override?: "light" | "dark") => {
+    const current = override ?? chosen() ?? systemTheme()
     document.documentElement.dataset.theme = current
     meta.content = paper[current]
   }
 
-  system.addEventListener("change", apply)
+  system.addEventListener("change", () => apply())
   document.addEventListener("click", (event) => {
     if (!(event.target instanceof Element) || event.target.closest("[data-theme-toggle]") === null) return
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark"
@@ -39,17 +38,16 @@ function theme(paper: typeof PAPER) {
       if (next === systemTheme()) localStorage.removeItem(KEY)
       else localStorage.setItem(KEY, next)
     } catch {
-      // Storage blocked: the switch lasts until the page closes.
+      // Storage blocked in private browsing; apply(next) keeps the toggle active until reload.
     }
 
-    apply()
+    apply(next)
   })
   apply()
 }
 
 export const THEME_SCRIPT = `(${theme.toString()})(${JSON.stringify(PAPER)})`
 
-// THEME_SCRIPT handles the click, page-wide, so it works before React hydrates.
 export function ThemeToggle() {
   return (
     <button
@@ -76,5 +74,4 @@ function subscribe(onChange: () => void): () => void {
 
 const current = (): Theme => (document.documentElement.dataset.theme === "dark" ? "dark" : "light")
 
-/** The theme on screen, for parts that colour themselves instead of following the CSS. */
 export const useTheme = (): Theme => useSyncExternalStore(subscribe, current, () => "light")

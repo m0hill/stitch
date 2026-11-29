@@ -4,39 +4,44 @@ import { fetchJson } from "../lib/http"
 import { chatGptStates, paths, type ChatGptState, type FinishSignIn } from "../protocol"
 import { buttonClass } from "./ui"
 
-// Without a body, POST starts a sign-in.
 const chatgpt = (method: "GET" | "POST", body?: FinishSignIn) =>
   fetchJson(paths.chatgpt, chatGptStates, body === undefined ? { method } : { method, body: JSON.stringify(body) })
 
-/**
- * The ChatGPT login. Building runs on the ChatGPT plan: `ready` is false once it's known not to be
- * connected, so nothing can be asked for until it is.
- */
+let cached: ChatGptState | undefined
+
 export function useChatGpt() {
-  const [state, setState] = useState<ChatGptState>()
+  const [state, setState] = useState<ChatGptState | undefined>(cached)
 
   const run = useCallback(
     (method: "GET" | "POST", body?: FinishSignIn) =>
-      chatgpt(method, body).then(setState, () =>
-        setState((current) => current && { connected: false, signIn: { ...current.signIn, error: "Couldn't reach Stitch." } }),
+      chatgpt(method, body).then(
+        (next) => {
+          cached = next
+          setState(next)
+        },
+        () =>
+          setState((current) => ({
+            connected: false,
+            signIn: { ...current?.signIn, error: "Couldn't reach Stitch." },
+          })),
       ),
     [],
   )
 
   useEffect(() => {
+    if (cached?.connected === true) return
     void run("GET")
   }, [run])
 
   return {
     state,
-    signIn: () => void run("POST"),
+    signIn: () => run("POST"),
     finish: (callback: string) => run("POST", { callback }),
   }
 }
 
-type Props = { state: ChatGptState; onSignIn: () => void; onFinish: (address: string) => Promise<void> }
+type Props = { state: ChatGptState; onSignIn: () => Promise<void>; onFinish: (address: string) => Promise<void> }
 
-/** Shown until ChatGPT is connected: the builder runs on the owner's ChatGPT plan. */
 export function ConnectChatGpt({ state, onSignIn, onFinish }: Props) {
   const [address, setAddress] = useState("")
   const [working, setWorking] = useState(false)
@@ -50,7 +55,15 @@ export function ConnectChatGpt({ state, onSignIn, onFinish }: Props) {
         <>
           <p className="mt-1 text-muted">Stitch builds apps with your ChatGPT plan. Sign in once and it stays connected.</p>
           {state.signIn?.error !== undefined && <p className="mt-3 text-sm text-danger">Signing in didn't finish: {state.signIn.error}</p>}
-          <button type="button" onClick={onSignIn} disabled={state.signIn !== undefined && state.signIn.error === undefined} className={`${buttonClass("neutral")} mt-4`}>
+          <button
+            type="button"
+            onClick={() => {
+              setWorking(true)
+              void onSignIn().finally(() => setWorking(false))
+            }}
+            disabled={working}
+            className={`${buttonClass("neutral")} mt-4`}
+          >
             {state.signIn?.error === undefined ? "Sign in with ChatGPT" : "Try again"}
           </button>
         </>

@@ -15,7 +15,7 @@ export const Route = createRootRoute({
       { rel: "stylesheet", href: appCss },
       { rel: "manifest", href: "/manifest.webmanifest" },
       { rel: "icon", href: "/icon.svg", type: "image/svg+xml" },
-      // iOS takes its home-screen icon from here, not from the manifest.
+      // iOS reads its home-screen icon from here rather than the web manifest.
       { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
     ],
   }),
@@ -24,7 +24,6 @@ export const Route = createRootRoute({
 
 function useReloadForMissingCode() {
   useEffect(() => {
-    // Vite's, for any code file that fails to load.
     window.addEventListener("vite:preloadError", reloadOutdated)
 
     return () => window.removeEventListener("vite:preloadError", reloadOutdated)
@@ -35,10 +34,9 @@ function Shell({ children }: { children: ReactNode }) {
   useReloadForMissingCode()
 
   return (
-    // The theme script sets data-theme before React hydrates.
+    // THEME_SCRIPT sets data-theme before hydration, and SSR vs browser builds format its function text differently.
     <html lang="en" suppressHydrationWarning>
       <head>
-        {/* The server and browser builds print the function differently; the server's copy runs. */}
         <script suppressHydrationWarning dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         <HeadContent />
       </head>

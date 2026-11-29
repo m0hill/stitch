@@ -7,41 +7,27 @@ import { folderOf, importsOf, isBuiltIn, normalize, relativePath, rewrite, stati
 import { PackageError, Packages, VENDOR, type Manifest, type Mode } from "./packages/packages"
 import type { Side } from "./packages/prebuilt"
 
-// Turns the app's files (laid out as APP_LAYOUT) into what the preview serves, without bundling:
-// each source file becomes JavaScript on its own (Sucrase strips the types, in milliseconds and
-// little memory), its imports pointed at the other files and at its packages' modules
-// (packages.ts), and the browser and the loader read them as separate modules.
-
-/** A failed build: `lasting` when the files are at fault, not something outside them (esm.sh down). */
 export type Build = ({ ok: true } & AppBuild) | { ok: false; error: string; lasting: boolean }
 
-/** A built app: what its page fetches and what its server runs. */
 export type AppBuild = {
-  /** The files' version it was built from. */
   version: string
-  /** What the browser fetches, by path ("/index.html", "/main.js", "/_vendor/…"). */
   page: ReadonlyMap<string, string | Uint8Array<ArrayBuffer>>
   server: AppServer
 }
 
-/** The app's server as the loader takes it. */
 type AppServer = {
-  /** Changes only when the server's code does, so editing the page keeps it running. */
   version: string
   mainModule: string
   modules: Record<string, string>
 }
 
-/** The files an app is built from: the project's own (SqliteFs) or a published copy. */
 export type AppSource = {
-  /** Changes whenever any file does. */
   version(): Promise<string>
   appContents(): Promise<{ path: string; data: Uint8Array<ArrayBuffer> }[]>
 }
 
 type Module = { text: string; code: string }
 
-/** The app's files by path: text, and bytes (pictures, fonts, sounds), served as they are. */
 type AppFiles = { texts: ReadonlyMap<string, string>; binaries: ReadonlyMap<string, Uint8Array<ArrayBuffer>> }
 
 const decoder = new TextDecoder()
@@ -56,7 +42,6 @@ export class AppBuilder {
   readonly #packages: Packages
   readonly #mode: Mode
   #last: { version: string; build: Promise<Build> } | undefined
-  // Each source file's JavaScript, made again only when its text changes.
   readonly #compiled = new Map<string, Module>()
 
   private constructor(source: AppSource, packages: Packages, mode: Mode) {
@@ -65,32 +50,35 @@ export class AppBuilder {
     this.#mode = mode
   }
 
-  /** "development" while building (React's warnings), "production" for a published app. */
   static async open(source: AppSource, db: DurableObjectSqliteDatabase, mode: Mode): Promise<AppBuilder> {
     return new AppBuilder(source, await Packages.open(db), mode)
   }
 
-  /** The build of the source's current files, made once per version. */
   async build(): Promise<Build> {
-    // The version first: files changed after it are built under this older version, which no
-    // later call asks for.
     const version = await this.#source.version()
 
     if (this.#last?.version !== version) this.#last = { version, build: this.#make(version) }
     const last = this.#last
     const build = await last.build
 
-    // Only what the files decide is kept: the next call tries again after a passing failure.
     if (!build.ok && !build.lasting && this.#last === last) this.#last = undefined
 
     return build
   }
 
-  /** What the checker reads: every text file by path, with the packages' declarations under node_modules/. */
-  async checkSources(): Promise<Map<string, string>> {
-    const { texts } = await this.#files()
+  async checkSources(): Promise<{ ok: true; sources: Map<string, string> } | { ok: false; error: string; lasting: boolean }> {
+    try {
+      const { texts } = await this.#files()
 
-    return new Map([...texts, ...(await this.#packages.types(manifestOf(texts)))])
+      return { ok: true, sources: new Map([...texts, ...(await this.#packages.types(manifestOf(texts)))]) }
+    } catch (error) {
+      const lasting = error instanceof BuildError || error instanceof PackageError
+
+      if (!lasting) console.error(error)
+      const message = error instanceof Error ? error.message : String(error)
+
+      return { ok: false, error: message, lasting }
+    }
   }
 
   async #files(): Promise<AppFiles> {
@@ -136,22 +124,18 @@ export class AppBuilder {
     }
   }
 
-  // One side's modules by output path, from its entry and everything it imports, with the
-  // packages' modules under VENDOR.
   async #side(texts: ReadonlyMap<string, string>, manifest: Manifest, side: Side): Promise<Map<string, string>> {
     const entry = side === "page" ? APP_LAYOUT.client : APP_LAYOUT.server
-    const modules = new Map<string, Module>()
-    const imports = new Map<string, Map<string, string>>()
+    const compiled = new Map<string, { code: string; targets: Map<string, string> }>()
     const packages = new Set<string>()
     const errors: string[] = []
     const queue: string[] = [entry]
 
     for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
-      if (modules.has(path)) continue
+      if (compiled.has(path)) continue
       const module = this.#compile(path, texts.get(path))
-      modules.set(path, module)
       const targets = new Map<string, string>()
-      imports.set(path, targets)
+      compiled.set(path, { code: module.code, targets })
 
       for (const specifier of importsOf(module.code)) {
         const problem = specifierProblem(specifier, side)
@@ -182,12 +166,11 @@ export class AppBuilder {
     const vendor = await this.#packages.vendor(manifest, side, this.#mode, packages)
     const output = new Map(vendor.files)
 
-    for (const [path, module] of modules) {
+    for (const [path, { code, targets }] of compiled) {
       const out = outputPath(path)
-      const targets = imports.get(path)!
       output.set(
         out,
-        rewrite(module.code, (specifier) => {
+        rewrite(code, (specifier) => {
           const local = targets.get(specifier)
 
           if (local !== undefined) return relativePath(out, outputPath(local))
@@ -244,7 +227,6 @@ function manifestOf(texts: ReadonlyMap<string, string>): Manifest {
   return { dependencies: parsed.dependencies ?? {}, devDependencies: parsed.devDependencies ?? {} }
 }
 
-// Imports the browser can't load or the build can't serve, with what to do instead.
 function specifierProblem(specifier: string, side: Side): string | undefined {
   if (/\.(css|scss|sass|less)$/.test(specifier)) {
     return `stylesheets can't be imported: put the CSS in ${APP_LAYOUT.stylesheet} (${APP_LAYOUT.page} links it).`
@@ -264,7 +246,6 @@ function resolve(files: ReadonlyMap<string, unknown>, folder: string, specifier:
 
   if (base === null) return undefined
 
-  // "./lib/db.js" names the TypeScript file "./lib/db.ts", as TypeScript resolves it.
   for (const candidate of [...RESOLVED.map((suffix) => base + suffix), base.replace(/\.js$/, ".ts"), base.replace(/\.js$/, ".tsx")]) {
     if (SOURCE.test(candidate) && files.has(candidate)) return candidate
   }
@@ -279,13 +260,10 @@ async function digest(modules: Record<string, string>): Promise<string> {
   return [...new Uint8Array(hash).slice(0, 8)].map((byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
-/** Whether `path` is a package's module, which never changes at its path. */
 export const isVendored = (path: string) => path.startsWith(`/${VENDOR}/`)
 
 const MAX_ERROR = 4000
 
-// Posts an error to the builder window (parseAppError there), so the person can ask for a fix.
-// `error` is a JavaScript expression in the page.
 const reportScript = (error: string) =>
   `parent !== window && parent.postMessage({ type: "${APP_ERROR}", message: String(${error}).slice(0, ${MAX_ERROR}) }, "*")`
 
@@ -295,8 +273,6 @@ const ERROR_REPORTING = `<script>(() => {
   addEventListener("unhandledrejection", (event) => send(event.reason?.stack ?? event.reason));
 })()</script>`
 
-// The page's head with the error reporting, and every module the page loads listed up front: the
-// browser fetches them all at once instead of finding each only once the one importing it arrives.
 function withPageHead(html: string, preloads: string[]): string {
   const added = `${ERROR_REPORTING}${preloads.map((path) => `<link rel="modulepreload" href="./${path}">`).join("")}`
   const head = html.search(/<head[^>]*>/i)
@@ -307,7 +283,6 @@ function withPageHead(html: string, preloads: string[]): string {
   return `${html.slice(0, end)}${added}${html.slice(end)}`
 }
 
-// Every module `entry` loads with it, by output path, `entry` first.
 function loadedWith(modules: ReadonlyMap<string, string>, entry: string): string[] {
   const found = new Set<string>()
   const queue = [entry]
@@ -328,7 +303,6 @@ function loadedWith(modules: ReadonlyMap<string, string>, entry: string): string
   return [...found]
 }
 
-/** Shown in the preview when the app doesn't build; it reports the build error like a crash. */
 export function brokenPage(error: string): string {
   return `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
 <script>${reportScript(JSON.stringify(error).replaceAll("<", "\\u003c"))}</script>

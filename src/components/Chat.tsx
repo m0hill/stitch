@@ -8,7 +8,6 @@ import { Composer, EMPTY_DRAFT, type Draft } from "./Composer"
 import { ModelPicker } from "./ModelPicker"
 import { buttonClass } from "./ui"
 
-/** What a run of steps came to, by action in the order each first happened. */
 function summary(steps: Step[]): string {
   const targets = new Map<Step["action"], Set<string>>()
 
@@ -40,7 +39,6 @@ function Steps({ steps }: { steps: Step[] }) {
   )
 }
 
-// What the builder is up to while it thinks, in words for someone who doesn't care how.
 const DOING = [
   "Stitching",
   "Tinkering",
@@ -64,7 +62,6 @@ const DOING = [
   "Daydreaming",
 ]
 
-/** Says what the builder is doing: the step it's taking, or a passing word while it thinks. */
 function Working({ retrying, step }: { retrying: boolean; step: Step | undefined }) {
   const [index, setIndex] = useState(() => Math.floor(Math.random() * DOING.length))
 
@@ -100,14 +97,12 @@ function turns(items: ChatItem[]): Turn[] {
 
     if (item.kind === "user") result.push({ speaker: "you", item })
     else if (last?.speaker === "builder") last.items.push(item)
-    // Keyed by what it answers: its first item's key changes once the streamed text is saved.
     else result.push({ speaker: "builder", key: `${last?.speaker === "you" ? last.item.key : "start"}:reply`, items: [item] })
   }
 
   return result
 }
 
-// The builder's words, with the steps between them gathered into one line each.
 function BuilderTurn({ items, children }: { items: Done[]; children?: ReactNode }) {
   const blocks: (Extract<Done, { kind: "builder" }> | { kind: "steps"; key: string; steps: Step[] })[] = []
 
@@ -115,7 +110,7 @@ function BuilderTurn({ items, children }: { items: Done[]; children?: ReactNode 
     const last = blocks.at(-1)
 
     if (item.kind === "steps" && last?.kind === "steps") last.steps = [...last.steps, ...item.steps]
-    else blocks.push(item)
+    else blocks.push(item.kind === "steps" ? { ...item } : item)
   }
 
   return (
@@ -155,7 +150,6 @@ type Props = {
   settings: Settings | undefined
   onSettings: (settings: Settings) => void
   connected: boolean
-  /** False once ChatGPT is known to be disconnected: nothing can be asked for until it's back. */
   ready: boolean
   onPrompt: (draft: Draft) => void
   onStop: () => void

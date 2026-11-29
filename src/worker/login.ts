@@ -1,9 +1,6 @@
 import { compile, obj, opt, str } from "@earendil-works/pi-schema"
-import { INKS, WORDMARK } from "../brand"
-
-// Stitch has one user. Everything but published apps and this page waits behind the password in the
-// STITCH_PASSWORD secret; signing in sets a cookie that lasts a year. The cookie is signed with a key
-// made from the password, so changing the password signs every device out.
+import { INK_TEXT_LIGHTNESS, INKS, WORDMARK } from "../brand"
+import { API_PREFIX } from "../protocol"
 
 const PATH = "/login"
 const COOKIE = "stitch_session"
@@ -21,10 +18,6 @@ async function session(password: string): Promise<string> {
   return `${expires}.${hex(await crypto.subtle.sign("HMAC", await key(password), encoder.encode(`session:${expires}`)))}`
 }
 
-/**
- * The answer to a request that isn't let through to Stitch, or undefined for one that is: the sign-in
- * page and form, a redirect to it, a refusal for the API, or a request from another origin.
- */
 export async function gate(request: Request, env: Env, signed: boolean): Promise<Response | undefined> {
   const url = new URL(request.url)
   const password = env.STITCH_PASSWORD ?? ""
@@ -36,23 +29,17 @@ export async function gate(request: Request, env: Env, signed: boolean): Promise
   }
 
   if (!signed) {
-    // Pages go to the login page; API calls get a refusal their caller can act on.
-    return url.pathname.startsWith("/api/")
+    return url.pathname.startsWith(API_PREFIX)
       ? new Response("Sign in first", { status: 401 })
       : Response.redirect(`${url.origin}${PATH}?next=${encodeURIComponent(url.pathname + url.search)}`, 302)
   }
 
-  // The cookie also reaches Stitch from its published apps' hosts (same site): only Stitch's own
-  // pages may act with it. Browsers send Origin on WebSockets and on changes.
+  // Same-site published subdomains also send this cookie on cross-origin requests; enforce Origin.
   const origin = request.headers.get("Origin")
 
   return origin === null || origin === url.origin ? undefined : new Response("Not from Stitch", { status: 403 })
 }
 
-/**
- * Whether the request carries Stitch's session. The cookie has no Domain, so browsers send it only
- * to Stitch's own host, where nothing can be published: a signed-in request is always for Stitch.
- */
 export async function isSignedIn(request: Request, env: Env): Promise<boolean> {
   const password = env.STITCH_PASSWORD ?? ""
 
@@ -69,16 +56,13 @@ async function signedIn(request: Request, password: string): Promise<boolean> {
   return await crypto.subtle.verify("HMAC", await key(password), bytes, encoder.encode(`session:${expires}`))
 }
 
-// Signs in and goes back to where the person was headed.
 async function login(request: Request, password: string): Promise<Response> {
   const form = await request.formData().catch(() => undefined)
   const fields = form === undefined ? undefined : Object.fromEntries(form)
 
-  // An empty key can't be made, and is never the password.
   if (!loginForms.check(fields) || fields.password === "") return loginPage("/", true)
   const next = safeNext(fields.next ?? "/")
-  // Verifying the real password's signature with a key made from the typed one: true only when they
-  // match, in time that doesn't tell how much of it does.
+  // Constant-time password comparison via WebCrypto HMAC verify.
   const message = encoder.encode("password")
   const expected = await crypto.subtle.sign("HMAC", await key(password), message)
 
@@ -97,19 +81,17 @@ async function login(request: Request, password: string): Promise<Response> {
 
 const loginForms = compile(obj({ password: str(), next: opt(str()) }, { open: true }))
 
-// Only a path on this site, so the form can't send anyone elsewhere.
 const safeNext = (next: string) => (next.startsWith("/") && !next.startsWith("//") ? next : "/")
 
 const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
 
-// Each letter in its ink's text shade, as styles.css's `ink-text` sets it on the light theme.
 const wordmark = WORDMARK.map(
   ([letter, weight, rond, ink]) =>
-    `<span style="font-weight:${weight};font-variation-settings:'ROND' ${rond};color:oklch(52% ${INKS[ink].chroma} ${INKS[ink].hue})">${letter}</span>`,
+    `<span style="font-weight:${weight};font-variation-settings:'ROND' ${rond};color:oklch(${INK_TEXT_LIGHTNESS}% ${INKS[ink].chroma} ${INKS[ink].hue})">${letter}</span>`,
 ).join("")
 
-// The picture is public/art/fields.png, drawn in code (art/fields.py): pixel art in flat inks, so
-// it's shown at a whole number of screen pixels per pixel, never smoothed.
+const focusRing = `oklch(${INKS.pink.lightness}% ${INKS.pink.chroma} ${INKS.pink.hue})`
+
 function loginPage(next: string, wrong = false): Response {
   return new Response(
     `<!doctype html>
@@ -127,7 +109,7 @@ function loginPage(next: string, wrong = false): Response {
     background: #68db70 url("/art/fields.png") center 58% / 1280px 800px no-repeat;
     image-rendering: pixelated;
   }
-  /* The least zoom that still fills the screen, in half steps: whole device pixels on 2x screens. */
+  /* Half-step scales stay on integer device pixels on 2x screens. */
   @media (min-width: 1281px), (min-height: 801px) { body { background-size: 1920px 1200px; } }
   @media (min-width: 1921px), (min-height: 1201px) { body { background-size: 2560px 1600px; } }
   @media (min-width: 2561px), (min-height: 1601px) { body { background-size: 3200px 2000px; } }
@@ -140,7 +122,7 @@ function loginPage(next: string, wrong = false): Response {
   h1 { margin: 0 0 0.25rem; font-size: 2.5rem; line-height: 1; letter-spacing: -0.03em; font-weight: 400; }
   input, button { font: inherit; padding: 0.7rem 0.9rem; border-radius: 0.8rem; }
   input { border: 2px solid var(--ink); background: #fff; color: var(--ink); outline: none; }
-  input:focus { box-shadow: 0 0 0 3px oklch(74% 0.19 354); }
+  input:focus { box-shadow: 0 0 0 3px ${focusRing}; }
   button { border: 2px solid var(--ink); background: var(--ink); color: var(--paper); font-weight: 650; cursor: pointer; }
   button:active { transform: translateY(1px); }
   p { margin: 0; color: oklch(52% 0.19 25); font-weight: 550; }

@@ -1,11 +1,9 @@
-import { APP_LAYOUT } from "./app/layout"
+import { APP_LAYOUT, APP_ROOT } from "./app/layout"
 import TEMPLATE from "./app/packages/template.json"
 import { CALL_SERVER, DATABASE_TOOL, LIST_FILES, LOOK_AT_APP } from "./tools"
-import { APP_ROOT } from "./vfs"
 
 const at = (path: string) => `${APP_ROOT}/${path}`
 
-// Where the app keeps what the person makes, and how its server reaches it.
 const DATA_PROMPT = `Data:
 
 - Whatever the person keeps goes in the app's database, through ${APP_LAYOUT.server}: a to-do list, notes, posts, sign-ups, scores, an inventory. People expect it on every device they open the app on, and the browser loses it.
@@ -22,7 +20,6 @@ const DATA_PROMPT = `Data:
 
 const INSTALLED = new Intl.ListFormat("en").format(Object.keys(TEMPLATE.dependencies))
 
-/** What the agent is told about the app it builds: its layout, packages, server and data. */
 const APP_PROMPT = `The app is React and TypeScript, styled with Tailwind, and already set up:
 
 - ${at(APP_LAYOUT.main)} is the app; it starts as a placeholder to replace. Split it into components in ${at(APP_LAYOUT.sources)} (for example src/components/TodoList.tsx) and import them with relative paths.

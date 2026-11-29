@@ -6,25 +6,14 @@ import { DECLARATION, NODE_MODULES, packageName, TARGET, type Built, type Kind, 
 import { readTar } from "./tar"
 import TEMPLATE from "./template.json"
 
-// An app's packages as the browser and its server load them: ES modules under VENDOR, which the
-// build points the app's imports at. The template's packages are built with Stitch
-// (scripts/packages.ts); any other comes from esm.sh, built with the app's own packages left out,
-// so an app has one React however many packages use it. Downloads are kept in the project's
-// SQLite, so each happens once.
-
 export type Mode = "development" | "production"
 
-/** Where package files are served from, in the page and among the server's modules. */
 export const VENDOR = "_vendor"
 
-/** The app's package.json, as far as packages go. */
 export type Manifest = { dependencies: Record<string, string>; devDependencies: Record<string, string> }
 
-/** What a build needs from its packages: a file to import for each package specifier, and the files. */
 type Vendor = {
-  /** Vendor path (`_vendor/…`) of the module to import for each bare specifier the app uses. */
   entries: ReadonlyMap<string, string>
-  /** Every file of those modules by vendor path, their imports already pointing at each other. */
   files: ReadonlyMap<string, string>
 }
 
@@ -34,14 +23,25 @@ const KINDS = {
   server: () => import("./generated/server.json"),
 } satisfies Record<Kind, () => Promise<{ default: Built }>>
 
+const loadTypes = () => import("./generated/types.json").then((module) => module.default)
+
 const kindOf = (side: Side, mode: Mode): Kind => (side === "server" ? "server" : `page-${mode}`)
 
-// Loaded once per isolate, when an app first needs them.
 const built = new Map<Kind, Promise<Built>>()
-const loadKind = (kind: Kind) => built.get(kind) ?? built.set(kind, KINDS[kind]().then((module) => module.default)).get(kind)!
 
-// The template's packages by name, at the versions built ahead (generated/ is built from template.json).
+function loadKind(kind: Kind): Promise<Built> {
+  const existing = built.get(kind)
+
+  if (existing !== undefined) return existing
+  const promise = KINDS[kind]().then((module) => module.default)
+  built.set(kind, promise)
+
+  return promise
+}
+
 const TEMPLATE_VERSIONS: ReadonlyMap<string, string> = new Map(Object.entries({ ...TEMPLATE.dependencies, ...TEMPLATE.devDependencies }))
+
+const isTransient = (status: number) => status >= 500 || status === 429
 
 export class PackageError extends Error {}
 
@@ -58,20 +58,14 @@ export class Packages {
   }
 
   static async open(db: DurableObjectSqliteDatabase): Promise<Packages> {
-    // esm.sh's modules by URL, and the declarations of the packages Stitch doesn't build.
     await db.exec("CREATE TABLE IF NOT EXISTS package_modules (url TEXT PRIMARY KEY, text TEXT NOT NULL)")
     await db.exec(
       "CREATE TABLE IF NOT EXISTS package_types (packages TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (packages, path))",
     )
-    // MIGRATION: what builds kept before packages were built ahead.
-    await db.exec("DROP TABLE IF EXISTS app_packages")
-    await db.exec("DROP TABLE IF EXISTS package_users")
-    await db.exec("DROP TABLE IF EXISTS app_builds")
 
     return new Packages(db)
   }
 
-  /** The modules for `specifiers`, the bare imports of the app's code on one side. */
   async vendor(manifest: Manifest, side: Side, mode: Mode, specifiers: Iterable<string>): Promise<Vendor> {
     const kind = kindOf(side, mode)
     const template = await loadKind(kind)
@@ -106,7 +100,6 @@ export class Packages {
 
       try {
         const range = dependencies[name]
-        // Declarations-only packages (@types/…) never load at runtime, wherever package.json lists them.
         const externals = Object.keys(dependencies).filter((other) => other !== name && !other.startsWith("@types/")).sort()
         const query = new URLSearchParams({ target: side === "page" ? TARGET : "denonext" })
 
@@ -122,10 +115,8 @@ export class Packages {
     if (errors.length > 0) throw new PackageError(errors.join("\n"))
     const used = new Set([...entries.values()].filter((path) => path.startsWith(`${VENDOR}/${template.id}/`)))
 
-    // The template's modules import each other (shared chunks), so all of its kind goes along.
     if (used.size > 0) for (const [file, text] of Object.entries(template.files)) files.set(templatePath(file), text)
 
-    // esm.sh's modules import packages by name: point them at the files chosen above.
     for (const [path, text] of files) {
       if (!path.startsWith(`${VENDOR}/esm/`)) continue
       files.set(path, rewrite(text, (specifier) => {
@@ -138,8 +129,6 @@ export class Packages {
     return { entries, files }
   }
 
-  // One esm.sh module and every module it imports from esm.sh, into `files`; the packages it
-  // imports by name go on `queue`. Returns its vendor path.
   async #download(url: string, files: Map<string, string>, queue: string[]): Promise<string> {
     const path = vendorPath(url)
 
@@ -153,7 +142,14 @@ export class Packages {
       else if (!specifier.startsWith(".") && !isBuiltIn(specifier)) queue.push(specifier)
     }
 
-    files.set(path, rewrite(text, (specifier) => (local.has(specifier) ? relativePath(path, local.get(specifier)!) : undefined)))
+    files.set(
+      path,
+      rewrite(text, (specifier) => {
+        const target = local.get(specifier)
+
+        return target === undefined ? undefined : relativePath(path, target)
+      }),
+    )
 
     return path
   }
@@ -167,29 +163,25 @@ export class Packages {
     if (!response.ok) {
       const problem = `${response.status} from esm.sh: ${(await response.text()).slice(0, 300)}`
 
-      // esm.sh failing isn't the package's fault: the build tries again.
-      throw response.status >= 500 ? new Error(problem) : new PackageError(problem)
+      throw isTransient(response.status) ? new Error(problem) : new PackageError(problem)
     }
 
     const text = await response.text()
 
-    // A Durable Object's SQLite holds at most 2 MB in one value.
+    // Durable Object SQLite rejects single column values over 2 MB.
     if (new TextEncoder().encode(text).length > MAX_MODULE) throw new PackageError(`${new URL(url).pathname} is too large (over 2 MB).`)
     await this.#db.run("INSERT OR REPLACE INTO package_modules (url, text) VALUES (?, ?)", url, text)
 
     return text
   }
 
-  /** The declarations the checker reads ("node_modules/react/index.d.ts" → text). */
   async types(manifest: Manifest): Promise<Map<string, string>> {
     const wanted = { ...manifest.devDependencies, ...manifest.dependencies }
     const fromTemplate = new Set(Object.keys(wanted).filter((name) => TEMPLATE_VERSIONS.get(name) === wanted[name]))
     const others = Object.entries(wanted).filter(([name]) => !fromTemplate.has(name)).sort(([a], [b]) => a.localeCompare(b))
     const types = new Map<string, string>()
 
-    // The template's packages and theirs (csstype under @types/react), except a package the app
-    // asks for another version of.
-    for (const [path, text] of Object.entries((await import("./generated/types.json")).default)) {
+    for (const [path, text] of Object.entries(await loadTypes())) {
       const name = packageName(path.slice(NODE_MODULES.length))
 
       if (wanted[name] === undefined || fromTemplate.has(name)) types.set(path, text)
@@ -201,9 +193,11 @@ export class Packages {
 
     if (kept.length === 0) {
       const installed = await installTypes(others, new Set(fromTemplate))
-      await this.#db.run("DELETE FROM package_types")
+      await this.#db.transaction(async (tx) => {
+        await tx.run("DELETE FROM package_types")
 
-      for (const [path, text] of installed) await this.#db.run("INSERT INTO package_types (packages, path, text) VALUES (?, ?, ?)", key, path, text)
+        for (const [path, text] of installed) await tx.run("INSERT INTO package_types (packages, path, text) VALUES (?, ?, ?)", key, path, text)
+      })
 
       for (const [path, text] of installed) types.set(path, text)
     } else {
@@ -214,7 +208,6 @@ export class Packages {
   }
 }
 
-// "https://esm.sh/@emotion/is-prop-valid?target=es2022" → "_vendor/esm/@emotion/is-prop-valid~target=es2022.mjs"
 function vendorPath(url: string): string {
   const { pathname, search } = new URL(url)
   const name = `${pathname}${search === "" ? "" : `~${search.slice(1)}`}`.replace(/[^\w@./~=,-]/g, "_")
@@ -222,7 +215,6 @@ function vendorPath(url: string): string {
   return `${VENDOR}/esm${name}${/\.m?js$/.test(name) ? "" : ".mjs"}`
 }
 
-// npm's abbreviated metadata, as far as installing goes.
 const packuments = compile(
   obj(
     {
@@ -233,8 +225,6 @@ const packuments = compile(
   ),
 )
 
-// npm's declarations for `wanted` and what they depend on, as node_modules/<name>/… paths: only
-// .d.ts files and package.json, read from each tarball as it downloads. One version per package.
 async function installTypes(wanted: [string, string][], skip: Set<string>): Promise<Map<string, string>> {
   const files = new Map<string, string>()
   const queue = [...wanted]
@@ -247,7 +237,12 @@ async function installTypes(wanted: [string, string][], skip: Set<string>): Prom
     skip.add(name)
     const response = await fetch(`${NPM}/${name.replace("/", "%2F")}`, { headers: { Accept: "application/vnd.npm.install-v1+json" } })
 
-    if (!response.ok) throw new PackageError(`"${name}" isn't on npm (${response.status}).`)
+    if (!response.ok) {
+      const problem = `"${name}" isn't on npm (${response.status}).`
+
+      throw isTransient(response.status) ? new Error(problem) : new PackageError(problem)
+    }
+
     const packument: unknown = await response.json()
 
     if (!packuments.check(packument)) throw new PackageError(`npm's answer for "${name}" wasn't understood.`)
@@ -258,11 +253,18 @@ async function installTypes(wanted: [string, string][], skip: Set<string>): Prom
     if (release === undefined) throw new PackageError(`"${name}" has no version matching "${range}".`)
     const tarball = await fetch(release.dist.tarball)
 
-    if (!tarball.ok || tarball.body === null) throw new PackageError(`Couldn't download "${name}" (${tarball.status}).`)
+    if (!tarball.ok || tarball.body === null) {
+      const problem = `Couldn't download "${name}" (${tarball.status}).`
+
+      throw isTransient(tarball.status) ? new Error(problem) : new PackageError(problem)
+    }
 
     for await (const { path, text } of readTar(tarball.body.pipeThrough(new DecompressionStream("gzip")), (path) => DECLARATION.test(path))) {
-      // Inside the tarball everything is under one folder ("package/").
+      // npm tarballs wrap all entries under a single top-level directory (usually "package/").
       const inside = path.slice(path.indexOf("/") + 1)
+
+      // Durable Object SQLite rejects single column values over 2 MB.
+      if (new TextEncoder().encode(text).length > MAX_MODULE) throw new PackageError(`"${name}" has a declaration file over 2 MB.`)
       size += text.length
 
       if (size > MAX_TYPES) throw new PackageError("These packages' declarations are too large to check.")

@@ -3,14 +3,8 @@ import { visitorKeys } from "@typescript-eslint/visitor-keys"
 import type { Linter } from "eslint/universal"
 import { parse, TokenKind, walk } from "yuku"
 
-// ESLint's parser for the app's TypeScript, without the TypeScript compiler (30 MB once loaded,
-// for rules that only need syntax): Yuku's WebAssembly parser gives the tree (TS-ESTree), tokens
-// and comments, and typescript-eslint's scope-manager the scopes. Its results match
-// @typescript-eslint/parser's on every rule here (compared on Stitch's own source and its apps).
-
 const kindNames = new Map(Object.entries(TokenKind).map(([name, kind]) => [kind, name]))
 
-// ESLint's token types for Yuku's kinds; the rest are keywords, identifiers or punctuators.
 const TOKEN_TYPES = new Map([
   ["NumericLiteral", "Numeric"],
   ["HexLiteral", "Numeric"],
@@ -43,7 +37,6 @@ function parseForESLint(code: string, { filePath: path }: { filePath: string }) 
 
   const located = (start: number, end: number) => ({ range: [start, end], loc: { start: file.locate(start), end: file.locate(end) } })
 
-  // ESLint reads range and loc on every node.
   walk(file.program, { enter: (node) => void Object.assign(node, located(node.start, node.end)) })
   const { tokens } = file
   const eslintTokens = []
@@ -58,8 +51,7 @@ function parseForESLint(code: string, { filePath: path }: { filePath: string }) 
 
   const comments = file.comments.map((comment) => ({ type: comment.type, value: comment.value, ...located(comment.start, comment.end) }))
   const ast = Object.assign(file.program, located(0, code.length), { tokens: eslintTokens, comments })
-  // SAFETY: Yuku's tree is TS-ESTree (it matches Oxc's field for field), now with the range and
-  // loc analyze reads on every node; the two libraries type the same shape separately.
+  // SAFETY: Yuku's tree is TS-ESTree with range and loc attached; the two libraries type the same shape separately.
   // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- two libraries' AST types, bridged once
   const program = ast as unknown as Parameters<typeof analyze>[0]
   const scopeManager = analyze(program, { sourceType: "module", lib: ["esnext", "dom"], jsxPragma: null, childVisitorKeys: visitorKeys })
@@ -67,7 +59,6 @@ function parseForESLint(code: string, { filePath: path }: { filePath: string }) 
   return { ast: program, scopeManager, visitorKeys, services: {} }
 }
 
-// SAFETY: an ESLint parser at runtime. ESLint types its AST as ESTree, narrower than the
-// TS-ESTree this returns (which ESLint takes, as it does from @typescript-eslint/parser).
+// SAFETY: ESLint types its parser AST as ESTree, narrower than the TS-ESTree it accepts at runtime.
 // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- two libraries' AST types, bridged once
 export const appParser = { meta: { name: "stitch-yuku" }, parseForESLint } as unknown as Linter.Parser

@@ -6,7 +6,7 @@ It's made for one person: set it up for someone who isn't technical, and they ge
 
 ## How it works
 
-One Worker serves everything; `src/server.ts` is its entry and only dispatches. Each file starts with a comment saying what it's for.
+One Worker serves everything; `src/server.ts` is its entry and only dispatches.
 
 - `src/protocol.ts`: what the browser and the Worker say to each other.
 - `src/routes/`, `src/components/`, `src/lib/`: the UI, in [TanStack Start](https://tanstack.com/start) with Tailwind.

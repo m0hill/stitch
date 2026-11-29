@@ -5,12 +5,18 @@ import { contentType } from "./layout"
 type App = {
   build: Build
   loader: WorkerLoader
-  /** Names this app's code in the loader's cache. */
   name: string
   env: AppBindings
 }
 
-/** Serves the app as it runs: its files first, everything else from its server. */
+function decodePath(path: string): string | undefined {
+  try {
+    return path.split("/").map(decodeURIComponent).join("/")
+  } catch {
+    return undefined
+  }
+}
+
 export async function serveApp(app: App, request: Request, path: string): Promise<Response> {
   const { build } = app
 
@@ -21,14 +27,17 @@ export async function serveApp(app: App, request: Request, path: string): Promis
     })
   }
 
-  const filePath = path.endsWith("/") ? `${path}index.html` : path
+  const decoded = decodePath(path)
+
+  if (decoded === undefined) return new Response("Bad path", { status: 400 })
+  const filePath = decoded.endsWith("/") ? `${decoded}index.html` : decoded
   const file = build.page.get(filePath)
 
   if (file !== undefined && (request.method === "GET" || request.method === "HEAD")) {
     return new Response(request.method === "HEAD" ? null : file, {
       headers: {
         "Content-Type": contentType(filePath),
-        "Cache-Control": isVendored(path) ? "public, max-age=31536000, immutable" : "no-cache",
+        "Cache-Control": isVendored(filePath) ? "public, max-age=31536000, immutable" : "no-cache",
       },
     })
   }
@@ -40,11 +49,10 @@ export async function serveApp(app: App, request: Request, path: string): Promis
 
   const worker = app.loader.get(`${app.name}:${server.version}`, () => ({
     compatibilityDate: "2026-10-01",
-    // Packages from esm.sh may use Node's modules (node:buffer).
+    // esm.sh packages may import Node built-ins (e.g. node:buffer).
     compatibilityFlags: ["nodejs_compat"],
     mainModule: server.mainModule,
     modules: server.modules,
-    // No internet. Its one way out is its env.
     globalOutbound: null,
     env: app.env,
   }))

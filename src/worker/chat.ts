@@ -15,7 +15,6 @@ import type { ImageContent, TextContent, ThinkingContent, ToolCall } from "@eare
 import type { ChatItem, ChatState, Step } from "../protocol"
 import { stepOf } from "./tools"
 
-// A message's content as stored or streamed: plain text, or parts (text, images, tool calls, …).
 type Content = string | (TextContent | ImageContent | ThinkingContent | ToolCall)[]
 
 const textOf = (content: Content) =>
@@ -32,23 +31,18 @@ const stepsOf = (content: Content): Step[] =>
       })
     : []
 
-/** A person's message as the builder gets it: what they wrote, then what goes with each attached image. */
 export const userContent = (text: string, attached: (TextContent | ImageContent)[]): string | (TextContent | ImageContent)[] =>
   attached.length === 0 ? text : [{ type: "text", text }, ...attached]
 
-// What the person wrote: their message's first part (userContent).
 const said = (content: Content) => (Array.isArray(content) ? textOf(content.slice(0, 1)) : content)
 
-/** The images a person attached to a message, in order (paths.image counts them so). */
 export const imagesOf = (content: Content): ImageContent[] =>
   Array.isArray(content) ? content.filter((part) => part.type === "image") : []
 
 export const viewDoc = <T extends JsonObject>(view: ConversationView, token: ConversationDocToken<T>): T | undefined =>
-  // SAFETY: a view's docs are keyed by kind, and pi-durable keeps each document under its token's kind.
+  // SAFETY: pi-durable keys view.docs by each token's definition.kind.
   view.docs[token.definition.kind] as T | undefined
 
-// What each side said, from the first message on. A conversation view holds only its newest entries,
-// so the start of a long build would drop out of the chat.
 export class ChatHistory {
   readonly #root: Conversation
   readonly #items: ChatItem[] = []
@@ -76,7 +70,6 @@ export class ChatHistory {
     const partial = live?.generation?.message
     const streamed = partial === undefined ? "" : textOf(partial.content)
     const failure = busy ? undefined : live?.runFailure
-    // Notes sent while the builder works wait here until it can take them in.
     const inbox = viewDoc(view, InboxDoc)
 
     const queued = (inbox?.items ?? []).flatMap((item): ChatItem[] =>
@@ -116,7 +109,6 @@ export class ChatHistory {
         this.#items.push({ kind: "user", key: String(entry.id), text: said(message.content), entry: entry.id, images: imagesOf(message.content).length })
       }
 
-      // A failed attempt is saved before its retry, which then says it all again.
       const failed = message.role === "assistant" && message.stopReason === "error"
 
       if (AssistantEntry.is(entry) && !failed) {

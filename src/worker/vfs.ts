@@ -15,10 +15,7 @@ import {
   type ShellExecResult,
   type TextLineReader,
 } from "@earendil-works/pi-durable/env"
-
-// A project's files, in its Durable Object's SQLite, under APP_ROOT. Outside this module paths are
-// relative to the app ("index.html").
-export const APP_ROOT = "/app"
+import { APP_ROOT } from "./app/layout"
 
 const APP_PREFIX = `${APP_ROOT}/`
 const encoder = new TextEncoder()
@@ -59,7 +56,6 @@ export class SqliteFs implements ExecutionEnv {
     this.#db = db
   }
 
-  // `db` is the adapter Pi's storage shares, so file writes queue with its commits.
   static async open(id: string, db: DurableObjectSqliteDatabase): Promise<SqliteFs> {
     await db.exec(
       "CREATE TABLE IF NOT EXISTS vf_files (path TEXT PRIMARY KEY, data BLOB NOT NULL, mtime INTEGER NOT NULL)",
@@ -78,7 +74,6 @@ export class SqliteFs implements ExecutionEnv {
     return await this.#appRows<{ path: string; data: Uint8Array<ArrayBuffer> }>("path, data")
   }
 
-  // Paths come back relative to the app.
   async #appRows<T extends { path: string }>(columns: string): Promise<T[]> {
     const rows = await this.#db.all<T>(
       `SELECT ${columns} FROM vf_files WHERE substr(path, 1, ?) = ? ORDER BY path`,
@@ -93,7 +88,6 @@ export class SqliteFs implements ExecutionEnv {
     await this.#put(`${APP_PREFIX}${path}`, content instanceof Uint8Array ? content : encoder.encode(content))
   }
 
-  /** Writes `files` as the app when it has none yet. */
   async seed(files: Record<string, string>): Promise<void> {
     if ((await this.appFiles()).length > 0) return
 
@@ -101,11 +95,9 @@ export class SqliteFs implements ExecutionEnv {
   }
 
   async appFile(path: string): Promise<Uint8Array<ArrayBuffer> | undefined> {
-    // Resolved from "/", so ".." cannot leave the app.
     return (await this.#row(`${APP_ROOT}${normalize(path, "/")}`))?.data
   }
 
-  /** Changes whenever any file does. */
   async version(): Promise<string> {
     const row = await this.#db.get<{ n: number }>("SELECT n FROM vf_version")
 
@@ -423,7 +415,6 @@ export class SqliteFs implements ExecutionEnv {
   async cleanup() {}
 }
 
-// Lines without their "\n"; a final "\n" ends the last line rather than starting an empty one.
 function splitLines(text: string): string[] {
   if (text === "") return []
   const lines = text.split("\n")

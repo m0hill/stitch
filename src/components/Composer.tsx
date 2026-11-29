@@ -1,26 +1,23 @@
 import { ArrowUp, ImagePlus, Square, X } from "lucide-react"
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
+import { useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from "react"
 import { toAttachment, viewUrl } from "../lib/images"
 import { IMAGE_LIMITS, type Attachment } from "../protocol"
 import { iconButtonClass } from "./ui"
 
-/** What the person wrote, and the images they attached. */
 export type Draft = { text: string; images: Attachment[] }
 
 export const EMPTY_DRAFT: Draft = { text: "", images: [] }
 
 type Props = {
   draft: Draft
-  onChange: (draft: Draft) => void
+  onChange: Dispatch<SetStateAction<Draft>>
   placeholder: string
   busy?: boolean
-  /** Everything greyed out and inert, the picker in `extra` too. */
   disabled?: boolean
   autoFocus?: boolean
   size?: "large" | "regular"
   onSubmit: (draft: Draft) => void
   onStop?: () => void
-  /** Shown beside the send button. */
   extra?: ReactNode
 }
 
@@ -38,41 +35,59 @@ export function Composer({
 }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
+  const submission = useRef(0)
+  const imageCount = useRef(draft.images.length)
   const [notice, setNotice] = useState("")
   const large = size === "large"
-  // Set once the text wraps past one line; then it takes the whole width and the buttons go below.
   const [wrapped, setWrapped] = useState(false)
   const stacked = large || (wrapped && draft.text !== "")
   const maxHeight = large ? 280 : 200
   const full = draft.images.length >= IMAGE_LIMITS.count
 
   useLayoutEffect(() => {
+    imageCount.current = draft.images.length
+  }, [draft.images.length])
+
+  useLayoutEffect(() => {
     const textarea = ref.current
 
     if (textarea === null) return
     textarea.style.height = "auto"
-    textarea.style.height = `${Math.min(textarea.scrollHeight, maxHeight)}px`
-  }, [draft.text, maxHeight])
 
-  // A disabled textarea can't take focus, so autoFocus waits for it to be enabled.
+    if (!stacked && draft.text !== "" && (textarea.scrollHeight > textarea.clientHeight + 4 || draft.text.includes("\n"))) {
+      setWrapped(true)
+    }
+
+    textarea.style.height = `${Math.min(textarea.scrollHeight, maxHeight)}px`
+  }, [draft.text, maxHeight, stacked])
+
   useLayoutEffect(() => {
     if (autoFocus && !disabled) ref.current?.focus()
   }, [autoFocus, disabled])
 
   const attach = async (files: File[]) => {
     if (disabled) return
-    const room = IMAGE_LIMITS.count - draft.images.length
     const picked = files.filter((file) => file.type.startsWith("image/"))
 
     if (picked.length === 0) return
-    const results = await Promise.allSettled(picked.slice(0, room).map(toAttachment))
-    const images = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []))
+    const start = submission.current
+    const results = await Promise.allSettled(picked.slice(0, IMAGE_LIMITS.count).map(toAttachment))
 
-    onChange({ ...draft, images: [...draft.images, ...images] })
+    if (submission.current !== start) return
+    const images = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []))
+    const room = Math.max(0, IMAGE_LIMITS.count - imageCount.current)
+    const kept = images.slice(0, room)
+    imageCount.current += kept.length
+    const truncated = picked.length > IMAGE_LIMITS.count || images.length > room
+
+    if (kept.length > 0) {
+      onChange((current) => ({ ...current, images: [...current.images, ...kept].slice(0, IMAGE_LIMITS.count) }))
+    }
+
     setNotice(
       images.length < results.length
         ? "Some of those couldn't be read as images."
-        : picked.length > room
+        : truncated
           ? `Up to ${IMAGE_LIMITS.count} images at a time.`
           : "",
     )
@@ -82,8 +97,11 @@ export function Composer({
     const text = draft.text.trim()
 
     if (text === "" && draft.images.length === 0) return
+    submission.current += 1
+    imageCount.current = 0
     onSubmit({ text, images: draft.images })
     onChange(EMPTY_DRAFT)
+    setWrapped(false)
     setNotice("")
   }
 
@@ -123,7 +141,7 @@ export function Composer({
                   type="button"
                   aria-label="Remove image"
                   title="Remove image"
-                  onClick={() => onChange({ ...draft, images: draft.images.filter((_, other) => other !== index) })}
+                  onClick={() => onChange((current) => ({ ...current, images: current.images.filter((_, other) => other !== index) }))}
                   className="absolute -top-1.5 -right-1.5 grid size-6 cursor-pointer place-items-center rounded-full bg-primary text-primary-foreground"
                 >
                   <X className="size-3.5" />
@@ -132,8 +150,7 @@ export function Composer({
             ))}
           </ul>
         )}
-        {/* One grid either way, so the textarea never moves in the DOM and keeps its focus. A
-            disabled fieldset turns off every control in it, the picker in `extra` included. */}
+        {/* Single CSS grid keeps the textarea mounted at the same DOM position across layout switches so it keeps focus. */}
         <fieldset
           disabled={disabled}
           className="m-0 grid min-w-0 items-end gap-x-1.5 border-0 p-0"
@@ -171,14 +188,10 @@ export function Composer({
             autoFocus={autoFocus}
             placeholder={placeholder}
             onChange={(event) => {
-              const textarea = event.target
+              const value = event.target.value
 
-              if (!stacked) {
-                textarea.style.height = "auto"
-                setWrapped(textarea.scrollHeight > textarea.clientHeight + 4 || textarea.value.includes("\n"))
-              }
-
-              onChange({ ...draft, text: textarea.value })
+              if (value === "") setWrapped(false)
+              onChange((current) => ({ ...current, text: value }))
             }}
             style={{ gridArea: "text" }}
             onKeyDown={onKeyDown}

@@ -1,7 +1,3 @@
-// Builds the template's packages (src/worker/app/packages/template.json) ahead of time, so an app
-// made from the template needs nothing from the internet and Stitch never bundles at runtime. Run
-// before Vite (pnpm dev, pnpm build); writes src/worker/app/packages/generated/, which
-// packages.ts reads. Skips the work when the template's packages haven't changed.
 import { build, stop, type BuildOptions } from "esbuild"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -11,7 +7,6 @@ import { dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { DECLARATION, KINDS, NODE_MODULES, packageName, TARGET, type Built, type Kind, type Side } from "../src/worker/app/packages/prebuilt.ts"
 
-/** generated/index.json: the build's id, a hash of template.json and the code that builds it. */
 type BuildIndex = { id: string }
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
@@ -21,7 +16,6 @@ const OUT = join(ROOT, "src/worker/app/packages/generated")
 type Manifest = {
   dependencies: Record<string, string>
   devDependencies: Record<string, string>
-  /** What each side gets: "react" alone, or "react/*" for every entry the package exports. */
   entries: Record<Side, string[]>
 }
 
@@ -55,7 +49,6 @@ function builtId(): string | undefined {
   return index.id
 }
 
-// npm into a cache folder of its own, so the template's versions never meet Stitch's own.
 function install(manifest: Manifest): string {
   const cache = join(ROOT, "node_modules/.cache/stitch-packages")
   const dir = join(cache, id)
@@ -73,8 +66,6 @@ function install(manifest: Manifest): string {
 
 const readPackage = (modules: string, name: string): PackageJson => JSON.parse(readFileSync(join(modules, name, "package.json"), "utf8"))
 
-// Every entry a package exports ("react", "react/jsx-runtime", "hono/cors"), except patterns and
-// non-code files.
 function subpaths(modules: string, name: string): string[] {
   const { exports } = readPackage(modules, name)
   const keys = exports instanceof Object && Object.keys(exports).some((key) => key.startsWith(".")) ? Object.keys(exports) : ["."]
@@ -84,8 +75,7 @@ function subpaths(modules: string, name: string): string[] {
 
 const fileName = (specifier: string) => `${specifier.replaceAll("/", "__")}.js`
 
-// What an entry re-exports. A package with only CommonJS (React) has no static exports esbuild
-// can pass on, so its names are listed, read by running it here.
+// CommonJS-only packages (React) have no static ESM exports for esbuild to re-export, so enumerate them via require().
 function entryCode(modules: string, specifier: string, withDefault: boolean): string {
   const pkg = readPackage(modules, packageName(specifier))
   const esm = pkg.type === "module" || pkg.module !== undefined || JSON.stringify(pkg.exports ?? {}).includes('"import"')
@@ -103,8 +93,6 @@ async function buildKind(modules: string, specifiers: string[], kind: Kind): Pro
   const { options } = BUILDS[kind]
   const entries = new Map<string, string>()
 
-  // An entry that doesn't build for this kind (react-dom/server for workerd) is left out: an app
-  // importing it is told the package doesn't have it.
   for (const specifier of specifiers) {
     for (const withDefault of [true, false]) {
       const contents = entryCode(modules, specifier, withDefault)
@@ -128,14 +116,12 @@ async function buildKind(modules: string, specifiers: string[], kind: Kind): Pro
     entryPoints[fileName(specifier).slice(0, -3)] = file
   }
 
-  // Split, so React is one copy however many entries use it.
   const result = await build({ ...common(modules), ...options, entryPoints, splitting: true, outdir: "/out", chunkNames: "chunk-[hash]", write: false })
   const files = Object.fromEntries(result.outputFiles.map((file) => [relative("/out", file.path), file.text]))
 
   return { id, specifiers: Object.fromEntries([...entries.keys()].map((specifier) => [specifier, fileName(specifier)])), files }
 }
 
-// The declarations the checker reads, by their path in the app ("node_modules/react/index.d.ts").
 function typeFiles(modules: string): Map<string, string> {
   const files = new Map<string, string>()
 
@@ -185,5 +171,5 @@ async function main(): Promise<void> {
 
 await main()
 
-// esbuild's service would keep the process open.
+// esbuild's background service keeps the Node event loop alive until stopped.
 await stop()

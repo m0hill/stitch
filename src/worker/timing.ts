@@ -1,12 +1,7 @@
-// Where a request spent its time, as a Server-Timing header (the browser's network panel shows it).
-// Workers' clocks only move across I/O, so each step's time is what it waited on: another object,
-// storage, the network.
-
 export class Timing {
   readonly #entries: string[] = []
   #last = performance.now()
 
-  /** Ends a step named `name`, which started at the last step's end. */
   step(name: string): void {
     const now = performance.now()
     this.#entries.push(`${name};dur=${(now - this.#last).toFixed(1)}`)
@@ -17,8 +12,8 @@ export class Timing {
     this.#entries.push(`${name};desc="${description}"`)
   }
 
-  /** `response` with these steps before any it already reports. A WebSocket's answer can't carry them. */
   apply(response: Response): Response {
+    // WebSocket upgrade responses cannot be reconstructed with new Response().
     if (response.webSocket !== null) return response
     const timed = new Response(response.body, response)
     const earlier = response.headers.get("Server-Timing")

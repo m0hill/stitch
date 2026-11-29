@@ -1,8 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { ArrowLeft, Code2, ExternalLink, Eye, Monitor, RotateCw, Smartphone } from "lucide-react"
-import { useEffect, useState, type ReactNode } from "react"
-import { useChatGpt } from "../components/ChatGpt"
+import { useCallback, useEffect, useState, type ReactNode } from "react"
 import { Chat } from "../components/Chat"
+import { useChatGpt } from "../components/ChatGpt"
 import { CodeView } from "../components/CodeView"
 import { Preview } from "../components/Preview"
 import { Publish } from "../components/Publish"
@@ -10,16 +10,14 @@ import { ThemeToggle } from "../components/Theme"
 import { iconButtonClass } from "../components/ui"
 import { shownTitle } from "../lib/apps"
 import { useProject } from "../lib/project"
-import { paths, type ChatState, type LookDevice } from "../protocol"
 import { voiceStyle } from "../lib/voice"
+import { paths, type ChatState, type LookDevice } from "../protocol"
 
 export const Route = createFileRoute("/project/$id")({
-  // Live state comes over a WebSocket, so there is nothing to render on the server.
   ssr: false,
   component: BuilderPage,
 })
 
-// A new builder for each project, so nothing of one shows on another.
 function BuilderPage() {
   const { id } = Route.useParams()
 
@@ -29,8 +27,6 @@ function BuilderPage() {
 const NO_CHAT: ChatState = { items: [], busy: false, retrying: false }
 
 type Pane = "preview" | "code"
-
-const CODE_START_DELAY_MS = 1000
 
 function Segmented<T extends string>({
   value,
@@ -79,25 +75,14 @@ function Builder({ id }: { id: string }) {
   const { project, connected, prompt, stop, continueRun, configure } = useProject(id)
   const chatgpt = useChatGpt()
   const [pane, setPane] = useState<Pane>("preview")
-  // Both panes stay alive, so switching shows them as they were, without loading again. The code
-  // starts out of sight a moment after the app's preview (its files and highlighter, all at once),
-  // so even the first switch to it is instant.
   const [codeStarted, setCodeStarted] = useState(false)
+  const startCode = useCallback(() => setCodeStarted(true), [])
 
   const showPane = (next: Pane) => {
     setPane(next)
 
     if (next === "code") setCodeStarted(true)
   }
-
-  const heard = project !== undefined
-
-  useEffect(() => {
-    if (!heard) return
-    const timer = setTimeout(() => setCodeStarted(true), CODE_START_DELAY_MS)
-
-    return () => clearTimeout(timer)
-  }, [heard])
 
   const [device, setDevice] = useState<LookDevice>("desktop")
   const [reloadKey, setReloadKey] = useState(0)
@@ -107,11 +92,14 @@ function Builder({ id }: { id: string }) {
 
   useEffect(() => {
     document.title = title === "" ? "Stitch" : `${title} · Stitch`
+
+    return () => {
+      document.title = "Stitch"
+    }
   }, [title])
 
   return (
     <div className="flex h-dvh flex-col md:flex-row" style={voiceStyle(id)}>
-      {/* On a phone the header spans the screen above chat or app; wider, it heads the chat column. */}
       <div className="contents md:flex md:min-h-0 md:w-[400px] md:shrink-0 md:flex-col md:border-r md:border-border lg:w-[440px]">
         <header className="flex shrink-0 items-center gap-1 pt-[env(safe-area-inset-top)] pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))] sm:px-4">
           <div className="flex min-w-0 flex-1 items-center gap-1 py-2.5">
@@ -144,7 +132,6 @@ function Builder({ id }: { id: string }) {
               settings={project?.settings}
               onSettings={configure}
               connected={connected}
-              // Unknown counts as connected here, so writing doesn't wait on the check; starting an app does.
               ready={chatgpt.state?.connected !== false}
               onPrompt={(draft) => prompt(draft.text, draft.images)}
               onStop={stop}
@@ -202,6 +189,7 @@ function Builder({ id }: { id: string }) {
               reloadKey={reloadKey}
               busy={project?.chat.busy ?? false}
               onFix={(error) => prompt(`The app shows this error. Please fix it.\n\n${error}`, [])}
+              onReady={startCode}
             />
           </div>
         </div>

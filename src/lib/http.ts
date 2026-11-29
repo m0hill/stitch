@@ -1,8 +1,5 @@
 import type { Validator } from "@earendil-works/pi-schema"
 
-// Stitch's API, from the browser.
-
-/** What `path` answers, which must be a success matching `validator`. */
 export async function fetchJson<T>(path: string, validator: Validator<T>, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init)
 
@@ -14,7 +11,6 @@ export async function fetchJson<T>(path: string, validator: Validator<T>, init?:
   return body
 }
 
-/** Undefined once `path` has done what was asked, or the reason it refused, as the server words it. */
 export async function fetchRefusal(path: string, init: RequestInit): Promise<string | undefined> {
   const response = await fetch(path, init)
 

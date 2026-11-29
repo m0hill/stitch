@@ -1,16 +1,12 @@
 import { defineTool, section } from "@earendil-works/pi-durable"
 import { obj, oneOf } from "@earendil-works/pi-schema"
 
-// Skills (skills/<name>/SKILL.md, described in skills/README.md), bundled at build time. The
-// prompt lists them and the `skill` tool loads one.
-
 type Skill = { name: string; description: string; body: string }
 
 const FILES = import.meta.glob<string>("./skills/*/SKILL.md", { query: "?raw", import: "default", eager: true })
 
 const SKILLS: readonly Skill[] = Object.entries(FILES).map(([path, text]) => parseSkill(path, text))
 
-// Bundled files: a malformed one should fail the build's first start, not reach the agent.
 function parseSkill(path: string, text: string): Skill {
   const name = path.split("/").at(-2) ?? path
   const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text.replaceAll("\r\n", "\n"))
@@ -37,7 +33,6 @@ export const skillTool = defineTool({
   description: "Load a skill's instructions by name.",
   parameters: obj({ name: oneOf(SKILLS.map((skill) => skill.name)) }, { open: true }),
   execute: async ({ name }) => {
-    // The parameter's schema allows only their names.
     const body = SKILLS.find((candidate) => candidate.name === name)?.body ?? ""
 
     return { output: [{ type: "text", text: body }] }

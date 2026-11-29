@@ -6,11 +6,10 @@ import { buttonClass, usePopoverPlace } from "./ui"
 
 type Props = { id: string; title: string; sites: string | undefined; published: ProjectState["published"] }
 
-/** The Publish button, and its panel: the app's address, publishing again, unpublishing. */
 export function Publish({ id, title, sites, published }: Props) {
   const panel = useId()
   const behind = published !== undefined && !published.current
-  const { button, style: place, onToggle } = usePopoverPlace((box) => ({ top: box.bottom + 8, right: Math.max(12, innerWidth - box.right), left: "auto" }))
+  const { button, style: place, onToggle } = usePopoverPlace("below")
 
   return (
     <>
@@ -42,7 +41,6 @@ export function Publish({ id, title, sites, published }: Props) {
 }
 
 function PublishForm({ id, title, sites, published }: Props & { sites: string }) {
-  // Undefined until the person types one: then the published address, or one from the title.
   const [typed, setTyped] = useState<string>()
   const [working, setWorking] = useState(false)
   const [error, setError] = useState<string>()
@@ -70,59 +68,59 @@ function PublishForm({ id, title, sites, published }: Props & { sites: string })
 
   return (
     <>
-        <h2 className="text-[15px] font-semibold">{published === undefined ? "Publish your app" : "Your app is live"}</h2>
-        <p className="mt-1 text-sm text-muted">
-          {published === undefined
-            ? "Anyone with the link can open it. It changes only when you publish again."
-            : behind
-              ? "Your latest changes aren't live yet."
-              : "It has your latest changes."}
-        </p>
+      <h2 className="text-[15px] font-semibold">{published === undefined ? "Publish your app" : "Your app is live"}</h2>
+      <p className="mt-1 text-sm text-muted">
+        {published === undefined
+          ? "Anyone with the link can open it. It changes only when you publish again."
+          : behind
+            ? "Your latest changes aren't live yet."
+            : "It has your latest changes."}
+      </p>
 
-        {url !== undefined && (
-          <a href={url} target="_blank" rel="noreferrer" className="mt-3 flex items-center gap-1.5 text-sm font-medium break-all underline-offset-2 hover:underline">
-            {url.replace(/^https?:\/\//, "").replace(/\/$/, "")}
-            <ExternalLink className="size-3.5 shrink-0" />
-          </a>
-        )}
+      {url !== undefined && (
+        <a href={url} target="_blank" rel="noreferrer" className="mt-3 flex items-center gap-1.5 text-sm font-medium break-all underline-offset-2 hover:underline">
+          {url.replace(/^https?:\/\//, "").replace(/\/$/, "")}
+          <ExternalLink className="size-3.5 shrink-0" />
+        </a>
+      )}
 
-        <label className="mt-4 block text-sm text-muted" htmlFor={field}>
-          Address
-        </label>
-        <div className="mt-1 flex items-center rounded-xl border border-line bg-background px-3 focus-within:border-foreground">
-          <input
-            id={field}
-            value={address}
-            onChange={(event) => setTyped(event.target.value.toLowerCase())}
-            spellCheck={false}
-            autoCapitalize="off"
-            className="min-w-0 flex-1 bg-transparent py-2 text-sm outline-none"
-          />
-          <span className="shrink-0 text-sm text-subtle">{siteSuffix(sites)}</span>
-        </div>
+      <label className="mt-4 block text-sm text-muted" htmlFor={field}>
+        Address
+      </label>
+      <div className="mt-1 flex items-center rounded-xl border border-line bg-background px-3 focus-within:border-foreground">
+        <input
+          id={field}
+          value={address}
+          onChange={(event) => setTyped(event.target.value.toLowerCase())}
+          spellCheck={false}
+          autoCapitalize="off"
+          className="min-w-0 flex-1 bg-transparent py-2 text-sm outline-none"
+        />
+        <span className="shrink-0 text-sm text-subtle">{siteSuffix(sites)}</span>
+      </div>
 
-        {error !== undefined && <p className="mt-2 text-sm text-danger">{error}</p>}
+      {error !== undefined && <p className="mt-2 text-sm text-danger">{error}</p>}
 
-        <div className="mt-4 flex flex-wrap justify-end gap-2">
-          {published !== undefined && (
-            <button
-              type="button"
-              disabled={working}
-              onClick={() => void act(() => unpublish(id))}
-              className={buttonClass("outline")}
-            >
-              Unpublish
-            </button>
-          )}
+      <div className="mt-4 flex flex-wrap justify-end gap-2">
+        {published !== undefined && (
           <button
             type="button"
-            disabled={working || unchanged}
-            onClick={() => void act(() => publish(id, address))}
-            className={buttonClass("neutral")}
+            disabled={working}
+            onClick={() => void act(() => unpublish(id))}
+            className={buttonClass("outline")}
           >
-            {published === undefined ? "Publish" : "Publish changes"}
+            Unpublish
           </button>
-        </div>
+        )}
+        <button
+          type="button"
+          disabled={working || unchanged}
+          onClick={() => void act(() => publish(id, address))}
+          className={buttonClass("neutral")}
+        >
+          {published === undefined ? "Publish" : "Publish changes"}
+        </button>
+      </div>
     </>
   )
 }
