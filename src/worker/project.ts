@@ -109,6 +109,8 @@ export class ProjectDO extends DurableObject<Env> {
       const fs = await SqliteFs.open(`project:${this.#id}`, this.#db)
       await fs.seed(appTemplate())
 
+      await this.#db.exec("CREATE TABLE IF NOT EXISTS thumbnail (id INTEGER PRIMARY KEY CHECK (id = 1), version TEXT NOT NULL)")
+
       return {
         fs,
         builder: await AppBuilder.open(fs, this.#db, "development"),
@@ -267,6 +269,18 @@ export class ProjectDO extends DurableObject<Env> {
           : { path, kind: "text", text: decoder.decode(data) },
       ),
     }
+  }
+
+  /** Keeps the builder page's picture of the app for the home page, if it shows the current files and the app is listed. */
+  async thumbnail(projectId: string, version: string, data: ArrayBuffer): Promise<boolean> {
+    this.#alive()
+    const { fs } = await this.#stores()
+
+    if (version !== (await fs.version()) || !(await library(this.env).setThumbnail(projectId, version, data))) return false
+    await this.#db.run("INSERT INTO thumbnail (id, version) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET version = excluded.version", version)
+    this.#update({ thumbnail: version })
+
+    return true
   }
 
   async image(entry: number, index: number): Promise<Response> {
@@ -528,6 +542,7 @@ export class ProjectDO extends DurableObject<Env> {
       version: await (await this.#stores()).fs.version(),
       sites: sites(this.env),
       published: await (await this.#stores()).published.state(),
+      thumbnail: (await this.#db.get<{ version: string }>("SELECT version FROM thumbnail"))?.version,
     }
   }
 

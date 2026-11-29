@@ -9,7 +9,7 @@ import { Publish } from "../components/Publish"
 import { ThemeToggle } from "../components/Theme"
 import { iconButtonClass } from "../components/ui"
 import { shownTitle } from "../lib/apps"
-import { lastState, useProject } from "../lib/project"
+import { lastState, useProject, useThumbnail } from "../lib/project"
 import { voiceStyle } from "../lib/voice"
 import { paths, type LookDevice } from "../protocol"
 
@@ -72,6 +72,7 @@ function IconButton({ label, onClick, href, children }: { label: string; onClick
 function Builder({ id }: { id: string }) {
   const { link, prompt, stop, continueRun, configure } = useProject(id)
   const project = lastState(link)
+  useThumbnail(id, link.state === "live" ? link.project : undefined)
   const chatgpt = useChatGpt()
   const [pane, setPane] = useState<Pane>("preview")
   const [codeStarted, setCodeStarted] = useState(false)

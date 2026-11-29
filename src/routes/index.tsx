@@ -186,14 +186,25 @@ function Home() {
                       {number(index)}
                     </span>
                     <span className="relative block aspect-[4/3] overflow-hidden bg-raised">
-                      <iframe
-                        src={paths.preview(recent.id)}
-                        title=""
-                        tabIndex={-1}
-                        loading="lazy"
-                        aria-hidden="true"
-                        className="pointer-events-none absolute top-0 left-0 h-[400%] w-[400%] origin-top-left scale-25 bg-[#fff] transition-transform duration-700 ease-out group-hover:scale-[0.2575]"
-                      />
+                      {recent.thumbnail === undefined ? (
+                        // No picture yet (the builder page takes one when a version is done): show the app itself.
+                        <iframe
+                          src={paths.preview(recent.id)}
+                          title=""
+                          tabIndex={-1}
+                          loading="lazy"
+                          aria-hidden="true"
+                          className="pointer-events-none absolute top-0 left-0 h-[400%] w-[400%] origin-top-left scale-25 bg-[#fff] transition-transform duration-700 ease-out group-hover:scale-[0.2575]"
+                        />
+                      ) : (
+                        <img
+                          src={paths.thumbnail(recent.id, recent.thumbnail)}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                          className="absolute inset-0 size-full bg-[#fff] object-cover object-top transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+                        />
+                      )}
                     </span>
                     <span className="flex flex-col gap-1 pt-1">
                       <span className="voice morph truncate text-2xl leading-tight tracking-tight can-hover:group-hover:rond-100 can-hover:group-hover:text-ink-text">

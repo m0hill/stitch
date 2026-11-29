@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { openSocket, takeEarlySocket } from "../early-socket"
 import {
   appFilesResponse,
@@ -6,6 +6,7 @@ import {
   parseServerMessage,
   paths,
   SOCKET_DELETED,
+  THUMBNAIL,
   type AppFiles,
   type Attachment,
   type ClientMessage,
@@ -14,7 +15,7 @@ import {
   type Settings,
 } from "../protocol"
 import { fetchJson, fetchRefusal } from "./http"
-import { lookAtApp } from "./look"
+import { lookAtApp, thumbnailOf } from "./look"
 import { reloadOutdated } from "./outdated"
 
 const firstMessages = new Map<string, ClientMessage[]>()
@@ -184,6 +185,41 @@ export function useProject(id: string) {
     continueRun: useCallback(() => send({ type: "continue" }), [send]),
     configure: useCallback((settings: Settings) => send({ type: "settings", settings }), [send]),
   }
+}
+
+/**
+ * Takes the home page's picture of the app once a version is done: while the builder is idle, the tab can draw and
+ * the stored picture is of another version. Each version is tried once; a tab that can't draw yet tries when shown.
+ */
+export function useThumbnail(id: string, project: ProjectState | undefined): void {
+  const tried = useRef<string>(undefined)
+  const [visible, setVisible] = useState(() => document.visibilityState === "visible")
+  const due = project !== undefined && project.chat.run.state !== "working" && project.thumbnail !== project.version ? project.version : undefined
+
+  useEffect(() => {
+    const onVisibility = () => setVisible(document.visibilityState === "visible")
+    document.addEventListener("visibilitychange", onVisibility)
+
+    return () => document.removeEventListener("visibilitychange", onVisibility)
+  }, [])
+
+  useEffect(() => {
+    if (due === undefined || !visible || tried.current === due) return
+    tried.current = due
+
+    void thumbnailOf(id).then(async (picture) => {
+      if (picture === undefined) {
+        if (tried.current === due) tried.current = undefined
+
+        return
+      }
+
+      const response = await fetch(paths.thumbnail(id, due), { method: "PUT", headers: { "Content-Type": THUMBNAIL.type }, body: picture })
+
+      // 409: the files moved on while drawing, or the app isn't listed yet; the next version tries again.
+      if (!response.ok && response.status !== 409) console.error(`Saving the app's picture: ${response.status}`)
+    })
+  }, [id, due, visible])
 }
 
 export const appFiles = (id: string): Promise<AppFiles> => fetchJson(paths.files(id), appFilesResponse)

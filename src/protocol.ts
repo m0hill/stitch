@@ -21,6 +21,7 @@ export const paths = {
   files: (id: string) => `${API_PREFIX}projects/${id}/files`,
   file: (id: string, path: string, version: string) => `${API_PREFIX}projects/${id}/file?path=${encodeURIComponent(path)}&v=${version}`,
   image: (id: string, entry: number, index: number) => `${API_PREFIX}projects/${id}/image?entry=${entry}&index=${index}`,
+  thumbnail: (id: string, version: string) => `${API_PREFIX}projects/${id}/thumbnail?v=${encodeURIComponent(version)}`,
   preview: (id: string) => `/p/${id}/`,
   chatgpt: `${API_PREFIX}chatgpt`,
   models: `${API_PREFIX}models`,
@@ -59,6 +60,7 @@ type Route =
   | { kind: "models" }
   | { kind: "projects" }
   | { kind: "project" | "socket" | "files" | "publish" | "unknown"; id: string }
+  | { kind: "thumbnail"; id: string; version: string }
   | { kind: "file"; id: string; path: string }
   | { kind: "image"; id: string; entry: number; index: number }
   | { kind: "preview"; id: string; path: string | undefined }
@@ -92,6 +94,8 @@ export function parseRoute(url: URL): Route | undefined {
 
   if (route === "publish") return { kind: "publish", id }
 
+  if (route === "thumbnail") return { kind: "thumbnail", id, version: url.searchParams.get("v") ?? "" }
+
   if (route === "file") return { kind: "file", id, path: url.searchParams.get("path") ?? "" }
 
   if (route === "image") {
@@ -113,7 +117,11 @@ export function parseRoute(url: URL): Route | undefined {
   return { kind: "unknown", id }
 }
 
-const AppEntrySchema = obj({ id: str(), title: str(), updatedAt: num() })
+// The home page shows each app as a picture the builder page took of its latest version (`thumbnail`, that version),
+// so listing apps never runs them.
+export const THUMBNAIL = { width: 800, height: 600, viewport: { width: 1280, height: 960 }, type: "image/jpeg", bytes: 400_000 } as const
+
+const AppEntrySchema = obj({ id: str(), title: str(), updatedAt: num(), thumbnail: opt(str()) })
 
 export type AppEntry = Static<typeof AppEntrySchema>
 
@@ -291,6 +299,7 @@ const ProjectStateSchema = obj({
   version: str(),
   sites: opt(str()),
   published: opt(obj({ address: str(), current: bool() })),
+  thumbnail: opt(str()),
 })
 
 export type ProjectState = Static<typeof ProjectStateSchema>

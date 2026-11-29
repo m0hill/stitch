@@ -1,6 +1,6 @@
 import handler from "@tanstack/react-start/server-entry"
 import { EARLY_SOCKET_SCRIPT } from "./early-socket"
-import { parseRoute, paths } from "./protocol"
+import { parseRoute, paths, THUMBNAIL } from "./protocol"
 import { AuthDO, chatgptRoute } from "./worker/auth"
 import { AppDatabase, AppDataDO } from "./worker/app/database"
 import { LibraryDO, library } from "./worker/library"
@@ -70,6 +70,8 @@ async function respond(request: Request, env: Env, signed: boolean, timing: Timi
         return await project.file(route.path)
       case "image":
         return await project.image(route.entry, route.index)
+      case "thumbnail":
+        return request.method === "PUT" ? await putThumbnail(request, project, route.id, route.version) : await getThumbnail(env, route.id, route.version)
       case "unknown":
         return new Response("Not found", { status: 404 })
     }
@@ -78,6 +80,26 @@ async function respond(request: Request, env: Env, signed: boolean, timing: Timi
     if (error instanceof Error && error.message === PROJECT_DELETED) return new Response("This app was deleted.", { status: 410 })
     throw error
   }
+}
+
+// Read from the app list, so the home page never wakes a project to show it.
+async function getThumbnail(env: Env, id: string, version: string): Promise<Response> {
+  const thumbnail = await library(env).thumbnail(id)
+
+  if (thumbnail === undefined) return new Response("Not found", { status: 404 })
+  // The address names the version, so a picture asked for by its own version never changes.
+  const cache = thumbnail.version === version ? "private, max-age=31536000, immutable" : "no-cache"
+
+  return new Response(thumbnail.data, { headers: { "Content-Type": THUMBNAIL.type, "Cache-Control": cache } })
+}
+
+async function putThumbnail(request: Request, project: DurableObjectStub<ProjectDO>, id: string, version: string): Promise<Response> {
+  if (request.headers.get("Content-Type") !== THUMBNAIL.type) return new Response(`Send ${THUMBNAIL.type}`, { status: 415 })
+  const data = await request.arrayBuffer()
+
+  if (data.byteLength === 0 || data.byteLength > THUMBNAIL.bytes) return new Response("Bad picture size", { status: 413 })
+
+  return (await project.thumbnail(id, version, data)) ? new Response(null, { status: 204 }) : new Response("Out of date", { status: 409 })
 }
 
 // React hoists stylesheets ahead of JSX scripts in <head>, and browsers block inline scripts until

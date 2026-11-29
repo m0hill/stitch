@@ -1,5 +1,5 @@
 import { snapdom } from "@zumer/snapdom"
-import { LOOK, parseAppError, paths, type LookRequest, type Looked } from "../protocol"
+import { LOOK, parseAppError, paths, THUMBNAIL, type LookRequest, type Looked } from "../protocol"
 
 const QUALITY = 0.8
 const DATA_PREFIX = `data:${LOOK.image.type};base64,`
@@ -9,8 +9,57 @@ const MIN_MS = 800
 export async function lookAtApp(id: string, { page, device }: LookRequest): Promise<Looked> {
   if (document.visibilityState === "hidden") return { errors: [], problem: "The Stitch tab is in the background, where it can't draw." }
   const { width, height } = LOOK.devices[device]
-  const frame = document.createElement("iframe")
   const errors: string[] = []
+
+  try {
+    return await drawApp(id, page, { width, height }, errors, async (content) => {
+      const shown = Math.min(content.documentElement.scrollHeight, height * LOOK.screens)
+
+      if (shown <= 0) return { errors, problem: "The page is empty." }
+      const canvas = await (await snapdom(content.documentElement, { dpr: 1, embedFonts: true, clip: { x: 0, y: 0, width, height: shown } })).toCanvas()
+      const dataUrl = canvas.toDataURL(LOOK.image.type, QUALITY)
+
+      if (!dataUrl.startsWith(DATA_PREFIX)) return { errors, problem: "The picture couldn't be encoded." }
+      const image = dataUrl.slice(DATA_PREFIX.length)
+
+      return image.length > LOOK.image.chars ? { errors, problem: "The picture came out too big to send." } : { image, errors }
+    })
+  } catch (error) {
+    return { errors, problem: `The picture couldn't be taken: ${error instanceof Error ? error.message : String(error)}` }
+  }
+}
+
+/** The app's first screen on a desktop, scaled down for the home page; undefined when it can't be drawn now. */
+export async function thumbnailOf(id: string): Promise<Blob | undefined> {
+  if (document.visibilityState === "hidden") return undefined
+  const { viewport, width, height } = THUMBNAIL
+
+  return await drawApp(id, "/", viewport, [], async (content) => {
+    const full = await (await snapdom(content.documentElement, { dpr: 1, embedFonts: true, clip: { x: 0, y: 0, ...viewport } })).toCanvas()
+    const canvas = document.createElement("canvas")
+    canvas.width = width
+    canvas.height = height
+    canvas.getContext("2d")?.drawImage(full, 0, 0, width, height)
+
+    return await new Promise<Blob | undefined>((resolve) => canvas.toBlob((blob) => resolve(blob ?? undefined), THUMBNAIL.type, QUALITY))
+  }).then(
+    (drawn) => (drawn instanceof Blob ? drawn : undefined),
+    () => undefined,
+  )
+}
+
+type Drawn<T> = T | { errors: string[]; problem: string }
+
+// Loads `page` in a hidden frame of `size`, waits for it to settle, and hands its document to `draw`. The page's
+// errors are collected into `errors`.
+async function drawApp<T>(
+  id: string,
+  page: string,
+  size: { width: number; height: number },
+  errors: string[],
+  draw: (content: Document) => Promise<T>,
+): Promise<Drawn<T>> {
+  const frame = document.createElement("iframe")
 
   const onMessage = (event: MessageEvent) => {
     const message = event.source === frame.contentWindow ? parseAppError(event) : undefined
@@ -25,8 +74,8 @@ export async function lookAtApp(id: string, { page, device }: LookRequest): Prom
     position: "fixed",
     top: "0",
     left: "0",
-    width: `${width}px`,
-    height: `${height}px`,
+    width: `${size.width}px`,
+    height: `${size.height}px`,
     border: "0",
     opacity: "0",
     pointerEvents: "none",
@@ -45,20 +94,7 @@ export async function lookAtApp(id: string, { page, device }: LookRequest): Prom
     await settle(frame)
     const content = frame.contentDocument
 
-    if (content === null) return { errors, problem: "The page couldn't be read." }
-    const shown = Math.min(content.documentElement.scrollHeight, height * LOOK.screens)
-
-    if (shown <= 0) return { errors, problem: "The page is empty." }
-    const capture = await snapdom(content.documentElement, { dpr: 1, embedFonts: true, clip: { x: 0, y: 0, width, height: shown } })
-    const canvas = await capture.toCanvas()
-    const dataUrl = canvas.toDataURL(LOOK.image.type, QUALITY)
-
-    if (!dataUrl.startsWith(DATA_PREFIX)) return { errors, problem: "The picture couldn't be encoded." }
-    const image = dataUrl.slice(DATA_PREFIX.length)
-
-    return image.length > LOOK.image.chars ? { errors, problem: "The picture came out too big to send." } : { image, errors }
-  } catch (error) {
-    return { errors, problem: `The picture couldn't be taken: ${error instanceof Error ? error.message : String(error)}` }
+    return content === null ? { errors, problem: "The page couldn't be read." } : await draw(content)
   } finally {
     removeEventListener("message", onMessage)
     frame.remove()
