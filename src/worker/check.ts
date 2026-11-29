@@ -37,18 +37,25 @@ async function report(builder: AppBuilder, fs: SqliteFs, loader: WorkerLoader, t
   const build = await builder.build()
 
   if (!build.ok) return `The app doesn't build now (fine if files it needs are still to come):\n${build.error}`
-  // Imported once something is checked: serving an app never needs the checker's WebAssembly.
-  const { checker } = await import("./checker")
   const loaded = await builder.checkSources()
 
   if (!loaded.ok) {
     return loaded.lasting ? `The app builds, but its code can't be checked: ${loaded.error}` : "The app builds; its code couldn't be checked just now."
   }
 
-  // Out of memory, the checker's Dynamic Worker fails alone; the next write checks again.
-  const checked = await checker(loader).check(loaded.sources).catch(console.error)
+  // Imported only to check, so a project that just serves never loads the checker's 2 MB of code.
+  const { loadChecker } = await import("./app/checker/load")
+  let checked
 
-  if (checked === undefined) return "The app builds; its code couldn't be checked this time."
+  try {
+    checked = await loadChecker(loader).check(loaded.sources)
+  } catch (error) {
+    // The checker can run out of memory; in its own worker that fails only the check.
+    console.error(error)
+
+    return `The app builds, but checking its code failed: ${error instanceof Error ? error.message : String(error)}`
+  }
+
   const { problems, look, fixed } = checked
 
   for (const [path, text] of fixed) await fs.writeAppFile(path, text)

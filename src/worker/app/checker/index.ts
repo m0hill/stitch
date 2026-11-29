@@ -1,3 +1,4 @@
+import { WorkerEntrypoint } from "cloudflare:workers"
 import { makeRequest, memoryFileSystem, parseReply, runTsc, type Diagnostic } from "@tsrs/wasm/core"
 import reactHooks from "eslint-plugin-react-hooks"
 import { Linter } from "eslint/universal"
@@ -9,7 +10,7 @@ import { fixLook, lookProblems, type LookProblem } from "./look"
 import { appParser } from "./parser"
 import { reactRules } from "./react-rules"
 
-export type Sources = ReadonlyMap<string, string>
+type Sources = ReadonlyMap<string, string>
 
 const MAX_PROBLEMS = 30
 const decoder = new TextDecoder()
@@ -30,35 +31,39 @@ const COMPILER_ARGS = [
 
 const isSource = (path: string) => path.startsWith(APP_LAYOUT.sources) && /\.tsx?$/.test(path)
 
-export type Checked = {
+type Checked = {
   problems: string[]
   look: LookProblem[]
   fixed: Map<string, string>
 }
 
-export function check(sources: Sources): Checked {
-  const lint = lintErrors(sources)
-  const fixed = new Map(lint.fixed)
+// Runs in a Dynamic Worker of its own (load.ts): a check that runs out of memory takes down only
+// itself, not the project's builder and connections.
+export default class Checker extends WorkerEntrypoint {
+  check(sources: Sources): Checked {
+    const lint = lintErrors(sources)
+    const fixed = new Map(lint.fixed)
 
-  for (const [path, text] of sources) {
-    if (!isSource(path) || !path.endsWith(".tsx")) continue
-    const before = fixed.get(path) ?? text
-    const after = fixLook(before)
+    for (const [path, text] of sources) {
+      if (!isSource(path) || !path.endsWith(".tsx")) continue
+      const before = fixed.get(path) ?? text
+      const after = fixLook(before)
 
-    if (after !== before) fixed.set(path, after)
-  }
+      if (after !== before) fixed.set(path, after)
+    }
 
-  const updated = new Map([...sources].map(([path, text]) => [path, fixed.get(path) ?? text] as const))
-  const problems = [...typeErrors(updated), ...lint.problems]
-  const appFiles = new Map([...updated].flatMap(([path, text]) => (path.startsWith(NODE_MODULES) ? [] : [[path, text] as const])))
+    const updated = new Map([...sources].map(([path, text]) => [path, fixed.get(path) ?? text] as const))
+    const problems = [...typeErrors(updated), ...lint.problems]
+    const appFiles = new Map([...updated].flatMap(([path, text]) => (path.startsWith(NODE_MODULES) ? [] : [[path, text] as const])))
 
-  return {
-    problems:
-      problems.length > MAX_PROBLEMS
-        ? [...problems.slice(0, MAX_PROBLEMS), `…and ${problems.length - MAX_PROBLEMS} more.`]
-        : problems,
-    look: lookProblems(appFiles),
-    fixed,
+    return {
+      problems:
+        problems.length > MAX_PROBLEMS
+          ? [...problems.slice(0, MAX_PROBLEMS), `…and ${problems.length - MAX_PROBLEMS} more.`]
+          : problems,
+      look: lookProblems(appFiles),
+      fixed,
+    }
   }
 }
 

@@ -2,6 +2,7 @@ import { cloudflare } from "@cloudflare/vite-plugin"
 import tailwindcss from "@tailwindcss/vite"
 import { tanstackStart } from "@tanstack/react-start/plugin/vite"
 import viteReact from "@vitejs/plugin-react"
+import { execFile } from "node:child_process"
 import { defineConfig, type Plugin } from "vite"
 
 // The builder page renders only in the browser (ssr: false), so Pierre's viewers, which bring every
@@ -20,20 +21,29 @@ export const File = unavailable, FileTree = unavailable, useFileTree = unavailab
       : undefined,
 }
 
+// The app checker runs from its own bundle (scripts/checker.ts), which Vite doesn't watch.
+const CHECKER = `${import.meta.dirname}/src/worker/app/checker/`
+
+const rebuildChecker: Plugin = {
+  name: "rebuild-checker",
+  apply: "serve",
+  configureServer: (server) => {
+    server.watcher.on("change", (file) => {
+      if (file.startsWith(CHECKER) && !file.startsWith(`${CHECKER}generated/`)) {
+        execFile("node", ["scripts/checker.ts"], (error, _out, errors) => error && server.config.logger.error(errors))
+      }
+    })
+  },
+}
+
 export default defineConfig({
   server: { host: "0.0.0.0", port: 8799, allowedHosts: true },
   // Vite's startup scan misses these: found later, they're bundled again, and a tab that misses the
   // reload (a phone in the background) mixes old and new copies of React and breaks.
   optimizeDeps: { include: [...BROWSER_ONLY, "@earendil-works/pi-schema", "lucide-react"] },
-  resolve: {
-    alias: {
-      // ESLint (the app checker) requires esquery as CommonJS; its ES build would arrive as
-      // `{ default }`, without `parse`.
-      esquery: "esquery/dist/esquery.min.js",
-    },
-  },
   plugins: [
     browserOnly,
+    rebuildChecker,
     cloudflare({ viteEnvironment: { name: "ssr" } }),
     tailwindcss(),
     tanstackStart(),
