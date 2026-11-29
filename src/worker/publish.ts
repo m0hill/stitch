@@ -61,7 +61,7 @@ export class SiteDO extends DurableObject<Env> {
     if (held === undefined) return undefined
     const build: Build = { kind: "built", ...held.build }
 
-    return await serveApp({ build, loader: this.env.LOADER, ...appRuntime(this.ctx, held.project, "site") }, request, new URL(request.url).pathname)
+    return await serveApp({ build, host: this.env, ...appRuntime(this.ctx, held.project, "site") }, request, new URL(request.url).pathname)
   }
 
   async publish(project: string, build: AppBuild): Promise<boolean> {

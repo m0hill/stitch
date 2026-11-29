@@ -22,5 +22,6 @@
   // Settings typed into the Cloudflare dashboard (SITE_URL, for publishing) survive each deploy.
   "keep_vars": true,
   "worker_loaders": [{ "binding": "LOADER" }],
+  "version_metadata": { "binding": "VERSION" },
   "observability": { "enabled": true }
 }

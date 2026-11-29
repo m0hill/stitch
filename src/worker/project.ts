@@ -367,7 +367,7 @@ export class ProjectDO extends DurableObject<Env> {
   async #serve(request: Request, path: string, runtime: Exclude<AppRuntime, "site">): Promise<Response> {
     const build = await (await this.#stores()).builder.build()
 
-    return await serveApp({ build, loader: this.env.LOADER, ...appRuntime(this.ctx, this.#id, runtime) }, request, path)
+    return await serveApp({ build, host: this.env, ...appRuntime(this.ctx, this.#id, runtime) }, request, path)
   }
 
   async #sendPublished(): Promise<void> {

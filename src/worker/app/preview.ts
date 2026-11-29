@@ -4,7 +4,7 @@ import { contentType } from "./layout"
 
 type App = {
   build: Build
-  loader: WorkerLoader
+  host: Pick<Env, "LOADER" | "VERSION">
   name: string
   env: AppBindings
 }
@@ -47,7 +47,8 @@ export async function serveApp(app: App, request: Request, path: string): Promis
   const appRequest = new Request(target, request)
   const { server } = build
 
-  const worker = app.loader.get(`${app.name}:${server.version}`, () => ({
+  // WHY: the loader keeps a worker by name across Stitch deploys, so a deploy that changes how apps load must change the name.
+  const worker = app.host.LOADER.get(`${app.name}:${server.version}:${app.host.VERSION.id}`, () => ({
     compatibilityDate: "2026-10-01",
     // WHY: esm.sh packages may import Node built-ins (e.g. node:buffer).
     compatibilityFlags: ["nodejs_compat"],
