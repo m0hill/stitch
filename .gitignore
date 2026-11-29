@@ -5,3 +5,4 @@ dist
 .tanstack
 src/routeTree.gen.ts
 src/worker/app/packages/generated
+src/worker/app/checker/generated

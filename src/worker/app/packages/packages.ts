@@ -47,7 +47,9 @@ export class PackageError extends Error {}
 
 const ESM = "https://esm.sh"
 const NPM = "https://registry.npmjs.org"
-const MAX_TYPES = 30 * 1024 * 1024
+
+// Well under what the checker holds in memory beside a type check (and an RPC carries).
+const MAX_TYPES = 20 * 1024 * 1024
 const MAX_MODULE = 2_000_000
 
 export class Packages {

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "packages": "node scripts/packages.ts",
+    "packages": "node scripts/packages.ts && node scripts/checker.ts",
     "dev": "pnpm run packages && vite dev",
     "build": "pnpm run packages && vite build",
     "preview": "pnpm run build && vite preview",

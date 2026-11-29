@@ -99,7 +99,7 @@ export class ProjectDO extends DurableObject<Env> {
             async (request) => this.#serve(request, new URL(request.url).pathname, "try"),
             (page, device) => this.#looks.ask((message) => broadcast(this.ctx.getWebSockets(), message), page, device),
           ),
-          hooks: [buildCheck(await this.#builder, fs)],
+          hooks: [buildCheck(await this.#builder, fs, this.env.LOADER)],
           sections: [section("preamble", () => SYSTEM_PROMPT, { tag: false }), skillsSection],
         }),
       )

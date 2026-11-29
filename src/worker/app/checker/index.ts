@@ -9,7 +9,7 @@ import { fixLook, lookProblems, type LookProblem } from "./look"
 import { appParser } from "./parser"
 import { reactRules } from "./react-rules"
 
-type Sources = ReadonlyMap<string, string>
+export type Sources = ReadonlyMap<string, string>
 
 const MAX_PROBLEMS = 30
 const decoder = new TextDecoder()
@@ -30,7 +30,7 @@ const COMPILER_ARGS = [
 
 const isSource = (path: string) => path.startsWith(APP_LAYOUT.sources) && /\.tsx?$/.test(path)
 
-type Checked = {
+export type Checked = {
   problems: string[]
   look: LookProblem[]
   fixed: Map<string, string>
