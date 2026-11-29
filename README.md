@@ -35,6 +35,19 @@ One Worker serves everything; `src/server.ts` is its entry and only dispatches.
 - `src/worker/publish.ts`: published apps, one `SiteDO` per address.
 - `src/worker/login.ts` and `auth.ts`: the password, and the ChatGPT login.
 
+## Under the hood
+
+Everything an app needs happens inside Workers and Durable Objects, with no build server or container. A few choices make that fit:
+
+- **No bundler.** Each file is compiled on its own with [Sucrase](https://github.com/alangpierce/sucrase), which only strips TypeScript and JSX, so an edit recompiles just that file. The browser loads the result as plain ES modules.
+- **Packages ahead of time.** The template's packages are bundled when Stitch is built (`scripts/packages.ts`) and ship with it. Anything else an app adds comes from [esm.sh](https://esm.sh) once and is kept in the project's SQLite. Package files are served as immutable, so a reload doesn't fetch them again.
+- **TypeScript in Rust.** Type checks run [tsrs](https://github.com/oxc-project/tsrs), a Rust port of the TypeScript 7 compiler, as WebAssembly. Stitch builds it with an 8 MiB stack instead of the published 80 MiB (`vendor/tsrs`), which leaves room to check real apps within a Worker's 128 MB.
+- **ESLint on a Zig parser.** Lint runs ESLint's browser build on [Yuku](https://github.com/yuku-toolchain/yuku), a JavaScript and TypeScript parser written in Zig, as WebAssembly. Besides React's hooks rules, the builder's code goes through the same "anti-slop" rules Stitch lints itself with, and look rules that fix small things (spacing, dashes, tiny text) and flag the usual generated look.
+- **A checker that can't take the app down.** All of that runs in its own Dynamic Worker (`scripts/checker.ts` builds it), so a check that runs out of memory fails alone.
+- **An agent that survives restarts.** The builder is a [pi-durable](https://github.com/earendil-works/pi/tree/main/packages/durable) agent: its turns are stored in the project's SQLite, so a run carries on after the object is evicted or redeployed.
+- **The builder can see the app.** It asks the open builder page to screenshot the app on desktop and phone ([SnapDOM](https://github.com/zumerlab/snapdom)), along with any errors the page logged.
+- **A fast first paint.** The builder page opens its socket from a small script in `<head>`, before React loads, so the chat is often already there when the page appears.
+
 ## Deploy
 
 Use the button above, or deploy from your machine:
