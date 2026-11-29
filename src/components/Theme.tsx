@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react"
 import { PAPER } from "../brand"
 import { iconButtonClass } from "./ui"
 
-// Serialized into <head> via Function.prototype.toString(), so this function must stay self-contained.
+// WHY: Serialized into <head> via Function.prototype.toString(), so this function must stay self-contained.
 function theme(paper: typeof PAPER) {
   const KEY = "stitch-theme"
   const meta = document.createElement("meta")
@@ -38,7 +38,7 @@ function theme(paper: typeof PAPER) {
       if (next === systemTheme()) localStorage.removeItem(KEY)
       else localStorage.setItem(KEY, next)
     } catch {
-      // Storage blocked in private browsing; apply(next) keeps the toggle active until reload.
+      // WHY: Storage blocked in private browsing; apply(next) keeps the toggle active until reload.
     }
 
     apply(next)

@@ -72,7 +72,7 @@ export function catalogue(env: Env): ModelOption[] {
 
 export const defaultSettings = (env: Env): Settings => settingsFor(catalogue(env))
 
-// SSE closes with the turn; pi-ai's default WebSocket stays open for 5 min and keeps the DO billed.
+// WHY: SSE closes with the turn; pi-ai's default WebSocket stays open for 5 min and keeps the DO billed.
 export const STREAM = { transport: "sse", timeoutMs: 120_000 } as const
 
 export const modelRef = (model: string): ModelRef => ({ provider: PROVIDER, modelId: model })

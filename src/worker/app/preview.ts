@@ -49,7 +49,7 @@ export async function serveApp(app: App, request: Request, path: string): Promis
 
   const worker = app.loader.get(`${app.name}:${server.version}`, () => ({
     compatibilityDate: "2026-10-01",
-    // esm.sh packages may import Node built-ins (e.g. node:buffer).
+    // WHY: esm.sh packages may import Node built-ins (e.g. node:buffer).
     compatibilityFlags: ["nodejs_compat"],
     mainModule: server.mainModule,
     modules: server.modules,

@@ -47,7 +47,7 @@ export function rewrite(code: string, to: (specifier: string) => string | undefi
     const target = to(entry.n)
 
     if (target === undefined) continue
-    // es-module-lexer includes quotes in [s, e) for dynamic import() arguments (d > -1).
+    // WHY: es-module-lexer includes quotes in [s, e) for dynamic import() arguments (d > -1).
     const replacement = entry.d > -1 ? JSON.stringify(target) : target
     result = result.slice(0, entry.s) + replacement + result.slice(entry.e)
   }

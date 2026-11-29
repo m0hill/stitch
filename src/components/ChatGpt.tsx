@@ -7,12 +7,11 @@ import { buttonClass } from "./ui"
 const chatgpt = (method: "GET" | "POST", body?: FinishSignIn) =>
   fetchJson(paths.chatgpt, chatGptStates, body === undefined ? { method } : { method, body: JSON.stringify(body) })
 
-/** What the browser knows of the ChatGPT connection: checking, or Stitch's answer, or unreachable before any answer. */
 export type Auth = { status: "checking" } | { status: "unreachable" } | ChatGptState
 
 const REACH_ERROR = "Couldn't reach Stitch."
 
-// A failed request changes nothing Stitch said: a sign-in in progress keeps its place with the error. Only with no
+// WHY: A failed request changes nothing Stitch said: a sign-in in progress keeps its place with the error. Only with no
 // answer yet is the connection unknown.
 function failed(current: Auth): Auth {
   switch (current.status) {

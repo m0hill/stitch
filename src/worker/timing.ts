@@ -13,7 +13,7 @@ export class Timing {
   }
 
   apply(response: Response): Response {
-    // WebSocket upgrade responses cannot be reconstructed with new Response().
+    // WHY: WebSocket upgrade responses cannot be reconstructed with new Response().
     if (response.webSocket !== null) return response
     const timed = new Response(response.body, response)
     const earlier = response.headers.get("Server-Timing")

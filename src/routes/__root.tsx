@@ -15,7 +15,7 @@ export const Route = createRootRoute({
       { rel: "stylesheet", href: appCss },
       { rel: "manifest", href: "/manifest.webmanifest" },
       { rel: "icon", href: "/icon.svg", type: "image/svg+xml" },
-      // iOS reads its home-screen icon from here rather than the web manifest.
+      // WHY: iOS reads its home-screen icon from here rather than the web manifest.
       { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
     ],
   }),
@@ -34,7 +34,7 @@ function Shell({ children }: { children: ReactNode }) {
   useReloadForMissingCode()
 
   return (
-    // THEME_SCRIPT sets data-theme before hydration, and SSR vs browser builds format its function text differently.
+    // WHY: THEME_SCRIPT sets data-theme before hydration, and SSR vs browser builds format its function text differently.
     <html lang="en" suppressHydrationWarning>
       <head>
         <script suppressHydrationWarning dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />

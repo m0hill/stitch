@@ -22,7 +22,7 @@ export class AppDataDO extends DurableObject<Env> {
   schema(): { sql: string; rows: number }[] {
     const tables = this.ctx.storage.sql
       .exec<{ name: string; sql: string }>(
-        // _cf_* are Cloudflare's internal DO tables.
+        // WHY: _cf_* are Cloudflare's internal DO tables.
         "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite_%' ORDER BY name",
       )
       .toArray()

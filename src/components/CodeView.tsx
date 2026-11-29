@@ -7,7 +7,7 @@ import { latest, useRemote } from "../lib/remote"
 import { paths } from "../protocol"
 import { useTheme } from "./Theme"
 
-// FileTree renders inside a shadow root; these CSS variables forward the page theme into it.
+// WHY: FileTree renders inside a shadow root; these CSS variables forward the page theme into it.
 const TREE_COLORS: CSSProperties = {
   "--trees-bg-override": "var(--color-surface)",
   "--trees-fg-override": "var(--color-foreground)",

@@ -1,6 +1,6 @@
 import { paths, PROJECT_ID } from "./protocol"
 
-// Serialized into <head> via Function.prototype.toString(), so both functions must stay self-contained.
+// WHY: Serialized into <head> via Function.prototype.toString(), so both functions must stay self-contained.
 export function openSocket(path: string): WebSocket {
   return new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${path}`)
 }

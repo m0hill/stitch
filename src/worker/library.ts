@@ -34,7 +34,6 @@ export class LibraryDO extends DurableObject<Env> {
       .map((row) => ({ id: row.id, title: row.title, updatedAt: row.updated_at, thumbnail: row.thumbnail_version ?? undefined }))
   }
 
-  /** Keeps the picture of an app that's listed; false for one that isn't (not prompted yet, or deleted). */
   setThumbnail(id: string, version: string, data: ArrayBuffer): boolean {
     return this.ctx.storage.sql.exec("UPDATE apps SET thumbnail = ?, thumbnail_version = ? WHERE id = ?", data, version, id).rowsWritten > 0
   }

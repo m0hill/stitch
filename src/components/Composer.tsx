@@ -17,7 +17,7 @@ type Props = {
   autoFocus?: boolean
   size?: "large" | "regular"
   onSubmit: (draft: Draft) => void
-  // Without it a busy composer's Stop button is disabled.
+  // WHY: Without it a busy composer's Stop button is disabled.
   onStop?: () => void
   extra?: ReactNode
 }
@@ -151,7 +151,7 @@ export function Composer({
             ))}
           </ul>
         )}
-        {/* Single CSS grid keeps the textarea mounted at the same DOM position across layout switches so it keeps focus. */}
+        {/* WHY: Single CSS grid keeps the textarea mounted at the same DOM position across layout switches so it keeps focus. */}
         <fieldset
           disabled={disabled}
           className="m-0 grid min-w-0 items-end gap-x-1.5 border-0 p-0"

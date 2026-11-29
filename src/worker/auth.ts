@@ -6,7 +6,7 @@ import { finishSignIns, type ChatGptState } from "../protocol"
 import { PROVIDER } from "./models"
 import { Turns } from "./turns"
 
-// pi-ai discovers OAuth refresh handlers via import.meta.url, which bundled Workers lack.
+// WHY: pi-ai discovers OAuth refresh handlers via import.meta.url, which bundled Workers lack.
 registerBunOAuthFlows()
 
 type Credentials = Record<string, Credential>
@@ -15,7 +15,7 @@ const KEY = "credentials"
 const PENDING_KEY = "sign-in"
 const DEVICE_KEY = "device"
 
-// Matches pi-ai's openai-chatgpt OAuth flow (not exported by pi-ai). OpenAI redirects to a local
+// WHY: Matches pi-ai's openai-chatgpt OAuth flow (not exported by pi-ai). OpenAI redirects to a local
 // callback URL that fails to load for remote servers, so the owner pastes the final URL back into Stitch.
 const AUTHORIZE_URL = "https://auth.openai.com/api/accounts/authorize"
 const TOKEN_URL = "https://auth.openai.com/api/accounts/oauth/token"
@@ -108,7 +108,7 @@ async function finish(pending: Pending, address: string): Promise<Credential> {
   }
 }
 
-// Single DO instance across all projects because OpenAI rotates refresh tokens on every refresh.
+// WHY: Single DO instance across all projects because OpenAI rotates refresh tokens on every refresh.
 export class AuthDO extends DurableObject<Env> {
   readonly #writes = new Turns()
 
@@ -172,7 +172,7 @@ export class AuthDO extends DurableObject<Env> {
     return pending === undefined ? { status: "signedOut" } : { status: "signingIn", url: pending.url }
   }
 
-  // Sign-ins take turns with credential writes, so a double click can't replace the sign-in whose
+  // WHY: Sign-ins take turns with credential writes, so a double click can't replace the sign-in whose
   // address is being pasted, and two pastes of one address can't both spend its code.
   async signIn(): Promise<ChatGptState> {
     return await this.#writes.take(async () => {
@@ -213,7 +213,7 @@ export class AuthDO extends DurableObject<Env> {
 
 type Credentialed = Pick<AuthDO, "read" | "list" | "modify" | "remove">
 
-// Drops the extra AbortSignal argument pi-ai passes, which Workers RPC cannot serialize.
+// WHY: Drops the extra AbortSignal argument pi-ai passes, which Workers RPC cannot serialize.
 const storeOf = (auth: Credentialed): CredentialStore => ({
   read: (providerId) => auth.read(providerId),
   list: () => auth.list(),

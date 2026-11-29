@@ -14,7 +14,7 @@ export { AppDatabase, AppDataDO, AuthDO, LibraryDO, ProjectDO, SiteDO }
 
 export default {
   async fetch(request, env) {
-    // The session cookie has no Domain, so signed-in requests are always for Stitch and skip the site lookup.
+    // WHY: The session cookie has no Domain, so signed-in requests are always for Stitch and skip the site lookup.
     const signed = await isSignedIn(request, env)
     const site = signed ? undefined : await serveSite(request, env)
 
@@ -76,18 +76,18 @@ async function respond(request: Request, env: Env, signed: boolean, timing: Timi
         return new Response("Not found", { status: 404 })
     }
   } catch (error) {
-    // A deleted project refuses work (worker/project.ts); RPC brings back only the error's message.
+    // WHY: A deleted project refuses work (worker/project.ts); RPC brings back only the error's message.
     if (error instanceof Error && error.message === PROJECT_DELETED) return new Response("This app was deleted.", { status: 410 })
     throw error
   }
 }
 
-// Read from the app list, so the home page never wakes a project to show it.
+// WHY: Read from the app list, so the home page never wakes a project to show it.
 async function getThumbnail(env: Env, id: string, version: string): Promise<Response> {
   const thumbnail = await library(env).thumbnail(id)
 
   if (thumbnail === undefined) return new Response("Not found", { status: 404 })
-  // The address names the version, so a picture asked for by its own version never changes.
+  // WHY: The address names the version, so a picture asked for by its own version never changes.
   const cache = thumbnail.version === version ? "private, max-age=31536000, immutable" : "no-cache"
 
   return new Response(thumbnail.data, { headers: { "Content-Type": THUMBNAIL.type, "Cache-Control": cache } })
@@ -102,7 +102,7 @@ async function putThumbnail(request: Request, project: DurableObjectStub<Project
   return (await project.thumbnail(id, version, data)) ? new Response(null, { status: 204 }) : new Response("Out of date", { status: 409 })
 }
 
-// React hoists stylesheets ahead of JSX scripts in <head>, and browsers block inline scripts until
+// WHY: React hoists stylesheets ahead of JSX scripts in <head>, and browsers block inline scripts until
 // preceding stylesheets finish loading, so prepend EARLY_SOCKET_SCRIPT at the response level.
 function withEarlySocket(page: Response): Response {
   if (!(page.headers.get("Content-Type") ?? "").startsWith("text/html")) return page

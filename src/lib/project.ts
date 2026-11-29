@@ -28,11 +28,6 @@ export function startProject(text: string, images: Attachment[], settings: Setti
   return id
 }
 
-/**
- * The builder's link to its project: connecting (until the project's first state arrives) → live → waiting to
- * reconnect after the socket closes → connecting again; deleted when the project is deleted, for good. While
- * connecting or waiting, `last` is the state heard before, now possibly out of date.
- */
 export type Link =
   | { state: "connecting"; attempt: number; last: ProjectState | undefined }
   | { state: "live"; project: ProjectState }
@@ -50,7 +45,7 @@ function next(link: Link, event: LinkEvent): Link {
     case "closed":
       if (event.deleted) return { state: "deleted" }
 
-      // Retrying counts up until a state arrives, so a server that accepts and then closes backs off too.
+      // WHY: Retrying counts up until a state arrives, so a server that accepts and then closes backs off too.
       return link.state === "live"
         ? { state: "waiting", attempt: 1, last: link.project }
         : { state: "waiting", attempt: link.state === "waiting" ? link.attempt : link.attempt + 1, last: link.last }
@@ -68,7 +63,7 @@ class ProjectConnection {
   readonly #id: string
   #link: Link = { state: "connecting", attempt: 0, last: undefined }
   readonly #listeners = new Set<() => void>()
-  // Prompts, settings and look answers wait here for the socket to open (the server may still be waiting on a look);
+  // WHY: Prompts, settings and look answers wait here for the socket to open (the server may still be waiting on a look);
   // stop and continue only make sense while live.
   #queue: string[] = []
   #socket: WebSocket | undefined
@@ -187,10 +182,6 @@ export function useProject(id: string) {
   }
 }
 
-/**
- * Takes the home page's picture of the app once a version is done: while the builder is idle, the tab can draw and
- * the stored picture is of another version. Each version is tried once; a tab that can't draw yet tries when shown.
- */
 export function useThumbnail(id: string, project: ProjectState | undefined): void {
   const tried = useRef<string>(undefined)
   const [visible, setVisible] = useState(() => document.visibilityState === "visible")
@@ -216,7 +207,7 @@ export function useThumbnail(id: string, project: ProjectState | undefined): voi
 
       const response = await fetch(paths.thumbnail(id, due), { method: "PUT", headers: { "Content-Type": THUMBNAIL.type }, body: picture })
 
-      // 409: the files moved on while drawing, or the app isn't listed yet; the next version tries again.
+      // WHY: 409: the files moved on while drawing, or the app isn't listed yet; the next version tries again.
       if (!response.ok && response.status !== 409) console.error(`Saving the app's picture: ${response.status}`)
     })
   }, [id, due, visible])

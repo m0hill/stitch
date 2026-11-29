@@ -7,7 +7,7 @@ import { folderOf, importsOf, isBuiltIn, normalize, relativePath, rewrite, stati
 import { PackageError, Packages, VENDOR, type Manifest, type Mode } from "./packages/packages"
 import type { Side } from "./packages/prebuilt"
 
-// A failure is broken (the app's code must change) or unavailable (a fetch or a limit failed; trying again may work).
+// WHY: A failure is broken (the app's code must change) or unavailable (a fetch or a limit failed; trying again may work).
 type Failure = { kind: "broken"; error: string } | { kind: "unavailable"; error: string }
 
 export type Build = ({ kind: "built" } & AppBuild) | Failure

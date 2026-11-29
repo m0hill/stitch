@@ -14,10 +14,6 @@ type Props = {
 
 type Page = { src: string; loaded: boolean; error: string | undefined }
 
-/**
- * The page shown, and the next one loading behind it. The next page takes over once it has loaded, unless the
- * builder is still working and it shows an error: then it waits for the builder to finish.
- */
 type Frames = { shown: Page; next: Page | undefined }
 
 type FramesEvent =
@@ -42,7 +38,6 @@ function framesAfter(frames: Frames, event: FramesEvent): Frames {
     case "src":
       if (event.src === frames.shown.src || event.src === frames.next?.src) return frames
 
-      // Nothing has shown yet: load the newest page in place.
       return frames.shown.loaded ? { shown: frames.shown, next: page(event.src) } : { shown: page(event.src), next: undefined }
     case "loaded":
       return promoted(
@@ -93,7 +88,7 @@ export function Preview({ id, version, device, reloadKey, busy, onFix, onReady }
   const loading = next !== undefined || !shown.loaded
   const error = next === undefined ? shown.error : undefined
 
-  // Keep the visible iframe first so React preserves its DOM node when promoting the next one (moving an iframe reloads it).
+  // WHY: Keep the visible iframe first so React preserves its DOM node when promoting the next one (moving an iframe reloads it).
   const pages = next === undefined ? [shown] : [shown, next]
 
   return (

@@ -37,7 +37,7 @@ type Checked = {
   fixed: Map<string, string>
 }
 
-// Runs in a Dynamic Worker of its own (load.ts): a check that runs out of memory takes down only
+// WHY: Runs in a Dynamic Worker of its own (load.ts): a check that runs out of memory takes down only
 // itself, not the project's builder and connections.
 export default class Checker extends WorkerEntrypoint {
   check(sources: Sources): Checked {
@@ -77,13 +77,13 @@ function typeErrors(sources: Sources): string[] {
   const roots = [...sources.keys()].flatMap((path) => (isSource(path) ? [`${APP_ROOT}/${path}`] : []))
   let stderr = ""
 
-  // Instantiate tsrs per check so WebAssembly linear memory is reclaimed after each run.
+  // WHY: Instantiate tsrs per check so WebAssembly linear memory is reclaimed after each run.
   const result = runTsc(tsrs, makeRequest([...roots, ...COMPILER_ARGS], { cwd: APP_ROOT, json: true }), memoryFileSystem(files), {
     env: { TSRS_FAST: "1" },
     stderr: (chunk) => (stderr += decoder.decode(chunk)),
   })
 
-  // tsrs exits with code 5 on OOM or stack overflow.
+  // WHY: tsrs exits with code 5 on OOM or stack overflow.
   if (result.exitCode === 5) return [`The type check couldn't finish: ${stderr.trim().slice(0, 500)}`]
 
   return parseReply(result.reply).filter((diagnostic) => diagnostic.category === 1).map(describe)
@@ -121,7 +121,7 @@ const PLUGINS = {
 
 type ESLintPlugin = NonNullable<Linter.Config["plugins"]>[string]
 
-// ESLint validates rule option schemas via runtime codegen (ajv), which Workers forbid.
+// WHY: ESLint validates rule option schemas via runtime codegen (ajv), which Workers forbid.
 function withoutOptionChecks(plugin: ESLintPlugin): ESLintPlugin {
   const rules = Object.fromEntries(
     Object.entries(plugin.rules ?? {}).map(([name, rule]) => [name, { ...rule, meta: { ...rule.meta, schema: false as const } }]),

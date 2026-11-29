@@ -187,7 +187,6 @@ function Home() {
                     </span>
                     <span className="relative block aspect-[4/3] overflow-hidden bg-raised">
                       {recent.thumbnail === undefined ? (
-                        // No picture yet (the builder page takes one when a version is done): show the app itself.
                         <iframe
                           src={paths.preview(recent.id)}
                           title=""

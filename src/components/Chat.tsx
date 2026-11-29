@@ -148,7 +148,6 @@ function Attached({ projectId, entry, count }: { projectId: string; entry: numbe
 
 type Props = {
   projectId: string
-  // Undefined until the project's first state arrives.
   chat: ChatState | undefined
   connection: Exclude<Link["state"], "deleted">
   settings: Settings | undefined

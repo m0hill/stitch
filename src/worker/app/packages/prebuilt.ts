@@ -1,4 +1,4 @@
-// Imported directly by Node (scripts/packages.ts) without a bundler, so keep this file dependency-free.
+// WHY: Imported directly by Node (scripts/packages.ts) without a bundler, so keep this file dependency-free.
 
 export const TARGET = "es2022"
 

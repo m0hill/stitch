@@ -1,5 +1,4 @@
-// Builds the app checker (src/worker/app/checker) into the modules of the Dynamic Worker it runs
-// in. Its WebAssembly stays out of the bundle: the generated module imports each file, so the
+// WHY: The WebAssembly stays out of the bundle: the generated module imports each file, so the
 // project's own bundler compiles them once.
 import { build } from "esbuild"
 import { createHash } from "node:crypto"
@@ -11,7 +10,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 const CHECKER = join(ROOT, "src/worker/app/checker")
 const OUT = join(CHECKER, "generated")
 
-// ESLint requires node:path, which a module can only import; nothing else is required.
+// WHY: ESLint requires node:path, which a module can only import; nothing else is required.
 const REQUIRE = `import * as nodePath from "node:path"; const require = (name) => { if (name === "node:path" || name === "path") return nodePath; throw new Error("Can't require " + name) };`
 
 const wasm = new Map<string, string>()
@@ -51,7 +50,7 @@ if (output === undefined) throw new Error("esbuild wrote nothing")
 
 const code = output.text
 
-// The loader keeps a worker by its name, so the name changes with any of its modules.
+// WHY: The loader keeps a worker by its name, so the name changes with any of its modules.
 const hash = createHash("sha256").update(code)
 
 for (const file of wasm.values()) hash.update(readFileSync(file))
@@ -70,7 +69,7 @@ const text = [
   "",
 ].join("\n")
 
-// Rewritten only on a change, so Vite doesn't reload for nothing.
+// WHY: Rewritten only on a change, so Vite doesn't reload for nothing.
 if (!existsSync(FILE) || readFileSync(FILE, "utf8") !== text) {
   mkdirSync(OUT, { recursive: true })
   writeFileSync(FILE, text)

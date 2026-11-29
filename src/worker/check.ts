@@ -43,14 +43,14 @@ async function report(builder: AppBuilder, fs: SqliteFs, loader: WorkerLoader, t
 
   if (loaded.kind === "unavailable") return "The app builds; its code couldn't be checked just now."
 
-  // Imported only to check, so a project that just serves never loads the checker's 2 MB of code.
+  // WHY: Imported only to check, so a project that just serves never loads the checker's 2 MB of code.
   const { loadChecker } = await import("./app/checker/load")
   let checked
 
   try {
     checked = await loadChecker(loader).check(loaded.sources)
   } catch (error) {
-    // The checker can run out of memory; in its own worker that fails only the check.
+    // WHY: The checker can run out of memory; in its own worker that fails only the check.
     console.error(error)
 
     return `The app builds, but checking its code failed: ${error instanceof Error ? error.message : String(error)}`

@@ -48,7 +48,7 @@ export class PackageError extends Error {}
 const ESM = "https://esm.sh"
 const NPM = "https://registry.npmjs.org"
 
-// Well under what the checker holds in memory beside a type check (and an RPC carries).
+// WHY: Well under what the checker holds in memory beside a type check (and an RPC carries).
 const MAX_TYPES = 20 * 1024 * 1024
 const MAX_MODULE = 2_000_000
 
@@ -170,7 +170,7 @@ export class Packages {
 
     const text = await response.text()
 
-    // Durable Object SQLite rejects single column values over 2 MB.
+    // WHY: Durable Object SQLite rejects single column values over 2 MB.
     if (new TextEncoder().encode(text).length > MAX_MODULE) throw new PackageError(`${new URL(url).pathname} is too large (over 2 MB).`)
     await this.#db.run("INSERT OR REPLACE INTO package_modules (url, text) VALUES (?, ?)", url, text)
 
@@ -262,10 +262,10 @@ async function installTypes(wanted: [string, string][], skip: Set<string>): Prom
     }
 
     for await (const { path, text } of readTar(tarball.body.pipeThrough(new DecompressionStream("gzip")), (path) => DECLARATION.test(path))) {
-      // npm tarballs wrap all entries under a single top-level directory (usually "package/").
+      // WHY: npm tarballs wrap all entries under a single top-level directory (usually "package/").
       const inside = path.slice(path.indexOf("/") + 1)
 
-      // Durable Object SQLite rejects single column values over 2 MB.
+      // WHY: Durable Object SQLite rejects single column values over 2 MB.
       if (new TextEncoder().encode(text).length > MAX_MODULE) throw new PackageError(`"${name}" has a declaration file over 2 MB.`)
       size += text.length
 

@@ -5,7 +5,7 @@ import viteReact from "@vitejs/plugin-react"
 import { execFile } from "node:child_process"
 import { defineConfig, type Plugin } from "vite"
 
-// The builder page renders only in the browser (ssr: false), so Pierre's viewers, which bring every
+// WHY: The builder page renders only in the browser (ssr: false), so Pierre's viewers, which bring every
 // Shiki language, are left out of the Worker: it would pass Cloudflare's size limit.
 const BROWSER_ONLY = ["@pierre/diffs/react", "@pierre/trees/react", "@pierre/words/react"]
 
@@ -21,7 +21,7 @@ export const File = unavailable, FileTree = unavailable, useFileTree = unavailab
       : undefined,
 }
 
-// The app checker runs from its own bundle (scripts/checker.ts), which Vite doesn't watch.
+// WHY: The app checker runs from its own bundle (scripts/checker.ts), which Vite doesn't watch.
 const CHECKER = `${import.meta.dirname}/src/worker/app/checker/`
 
 const rebuildChecker: Plugin = {
@@ -38,7 +38,7 @@ const rebuildChecker: Plugin = {
 
 export default defineConfig({
   server: { host: "0.0.0.0", port: 8799, allowedHosts: true },
-  // Vite's startup scan misses these: found later, they're bundled again, and a tab that misses the
+  // WHY: Vite's startup scan misses these: found later, they're bundled again, and a tab that misses the
   // reload (a phone in the background) mixes old and new copies of React and breaks.
   optimizeDeps: { include: [...BROWSER_ONLY, "@earendil-works/pi-schema", "lucide-react"] },
   plugins: [

@@ -49,12 +49,10 @@ export async function publishRoute(request: Request, env: Env, project: PublishT
   return result.ok ? new Response(null, { status: 204 }) : new Response(result.error, { status: 409 })
 }
 
-// A site is free, or held by one project with the build it serves. The holder and its build are
-// written in one transaction, so one is never stored without the other.
 type Held = { project: string; build: AppBuild }
 
 export class SiteDO extends DurableObject<Env> {
-  // What storage holds, once read; a free site is read again, since a publish may claim it.
+  // WHY: A free site is read again each time, since a publish may claim it.
   #cached: Held | undefined
 
   async serve(request: Request): Promise<Response | undefined> {
@@ -141,7 +139,7 @@ function createTables(sql: SqlStorage): void {
 
 const LiveSchema = obj({ address: str(), source: str() })
 
-// A project's site, kept as one row. A change across the two objects is written down before the site
+// WHY: A project's site, kept as one row. A change across the two objects is written down before the site
 // is asked, so one cut off halfway (an eviction, a failed call) is finished or undone on the next open:
 // - claiming: asking the site at `address` to take this build; undone by releasing `address`.
 // - releasing: letting go of `address`, then publishing `next` (a move) or nothing (an unpublish).
@@ -179,7 +177,7 @@ export class Published {
     const row = await db.get<{ record: string }>("SELECT record FROM published_site")
     const site: unknown = row === undefined ? undefined : JSON.parse(row.record)
     const published = new Published(id, db, fs, env, siteStates.check(site) ? site : undefined)
-    // Settled in the background: opening must not wait on another object. A failure is settled again before the
+    // WHY: Settled in the background: opening must not wait on another object. A failure is settled again before the
     // next publish or unpublish.
     void published.#turns.take(() => published.#settle()).catch(console.error)
 
@@ -227,7 +225,7 @@ export class Published {
       const live = { address, source: build.version }
 
       if (previous === undefined || previous.address === address) await this.#write({ state: "live", ...live })
-      // The move is done once the new site is held; an old address that can't be released now is settled later.
+      // WHY: The move is done once the new site is held; an old address that can't be released now is settled later.
       else await this.#release(previous.address, live).catch(console.error)
 
       return { ok: true }
@@ -249,12 +247,11 @@ export class Published {
     await this.#write(next === undefined ? undefined : { state: "live", ...next })
   }
 
-  // Finishes or undoes a change that was cut off.
   async #settle(): Promise<void> {
     const site = this.#site
 
     if (site?.state === "claiming") {
-      // Republishing to the live address: the site stays held, with the old build or the new one.
+      // WHY: Republishing to the live address: the site stays held, with the old build or the new one.
       if (site.previous?.address !== site.address) await siteObject(this.#env, site.address).release(this.#id)
       await this.#write(site.previous === undefined ? undefined : { state: "live", ...site.previous })
     }
@@ -269,7 +266,6 @@ export class Published {
   }
 }
 
-// The site shown as published: during a claim the one before it, during a release the one after it.
 function liveOf(site: SiteState | undefined): Live | undefined {
   if (site === undefined) return undefined
 

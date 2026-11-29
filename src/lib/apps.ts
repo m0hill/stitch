@@ -7,7 +7,7 @@ const loadApps = () => fetchJson(paths.projects, appEntries)
 
 export function useApps() {
   const { remote, refresh } = useRemote(loadApps)
-  // Apps being deleted or deleted: hidden, so a list loaded meanwhile can't bring them back. A failed delete shows the
+  // WHY: Apps being deleted or deleted: hidden, so a list loaded meanwhile can't bring them back. A failed delete shows the
   // app again.
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set())
   const [deleteFailed, setDeleteFailed] = useState<string>()

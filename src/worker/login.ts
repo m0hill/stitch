@@ -34,7 +34,7 @@ export async function gate(request: Request, env: Env, signed: boolean): Promise
       : Response.redirect(`${url.origin}${PATH}?next=${encodeURIComponent(url.pathname + url.search)}`, 302)
   }
 
-  // Same-site published subdomains also send this cookie on cross-origin requests; enforce Origin.
+  // WHY: Same-site published subdomains also send this cookie on cross-origin requests; enforce Origin.
   const origin = request.headers.get("Origin")
 
   return origin === null || origin === url.origin ? undefined : new Response("Not from Stitch", { status: 403 })
@@ -62,7 +62,7 @@ async function login(request: Request, password: string): Promise<Response> {
 
   if (!loginForms.check(fields) || fields.password === "") return loginPage("/", true)
   const next = safeNext(fields.next ?? "/")
-  // Constant-time password comparison via WebCrypto HMAC verify.
+  // WHY: HMAC verify compares in constant time.
   const message = encoder.encode("password")
   const expected = await crypto.subtle.sign("HMAC", await key(password), message)
 

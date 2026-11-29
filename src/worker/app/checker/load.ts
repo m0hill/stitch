@@ -5,7 +5,7 @@ export const loadChecker = (loader: WorkerLoader) =>
   loader
     .get(`checker:${ID}`, () => ({
       compatibilityDate: "2026-10-01",
-      // ESLint requires node:path (scripts/checker.ts turns the require into this import).
+      // WHY: ESLint requires node:path (scripts/checker.ts turns the require into this import).
       compatibilityFlags: ["nodejs_compat"],
       mainModule: MAIN,
       modules: MODULES,

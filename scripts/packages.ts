@@ -75,7 +75,7 @@ function subpaths(modules: string, name: string): string[] {
 
 const fileName = (specifier: string) => `${specifier.replaceAll("/", "__")}.js`
 
-// CommonJS-only packages (React) have no static ESM exports for esbuild to re-export, so enumerate them via require().
+// WHY: CommonJS-only packages (React) have no static ESM exports for esbuild to re-export, so enumerate them via require().
 function entryCode(modules: string, specifier: string, withDefault: boolean): string {
   const pkg = readPackage(modules, packageName(specifier))
   const esm = pkg.type === "module" || pkg.module !== undefined || JSON.stringify(pkg.exports ?? {}).includes('"import"')
@@ -171,5 +171,5 @@ async function main(): Promise<void> {
 
 await main()
 
-// esbuild's background service keeps the Node event loop alive until stopped.
+// WHY: esbuild's background service keeps the Node event loop alive until stopped.
 await stop()

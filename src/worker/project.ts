@@ -46,7 +46,7 @@ const HEARTBEAT_MS = 60_000
 
 type Agent = { harness: Harness; root: Conversation; models: Models }
 
-// cold → live (the agent opens on first use) → deleting → deleted. A delete is written down before it starts, so an
+// WHY: cold → live (the agent opens on first use) → deleting → deleted. A delete is written down before it starts, so an
 // object cut off halfway refuses work and the next delete (or its alarm) finishes it; once done, "deleted" is kept, so
 // the project's id never opens again.
 type Life =
@@ -55,7 +55,6 @@ type Life =
   | { phase: "deleting"; projectId: string; agent?: Promise<Agent> }
   | { phase: "deleted" }
 
-// The chat is watched while sockets are open; its last rendering is kept to send and to merge changes into.
 type Watch =
   | { state: "off" }
   | { state: "starting"; ready: Promise<ConversationWatch> }
@@ -65,7 +64,7 @@ type Ended = Extract<Life, { phase: "deleting" | "deleted" }>
 
 const ENDED_KEY = "ended"
 
-// Workers RPC keeps only an error's message, so callers recognise a deleted project by it.
+// WHY: Workers RPC keeps only an error's message, so callers recognise a deleted project by it.
 export const PROJECT_DELETED = "This project was deleted."
 
 type Stores = { fs: SqliteFs; builder: AppBuilder; published: Published; title: ProjectTitle }
@@ -74,12 +73,12 @@ type Command = Exclude<ClientMessage, { type: "looked" }>
 
 export class ProjectDO extends DurableObject<Env> {
   readonly #id: string
-  // Shared with pi-durable's SqliteStorage queue so Pi transactions cannot roll back host writes.
+  // WHY: Shared with pi-durable's SqliteStorage queue so Pi transactions cannot roll back host writes.
   readonly #db: DurableObjectSqliteDatabase
   #opened: Promise<Stores> | undefined
   #life: Life = { phase: "cold" }
   #watch: Watch = { state: "off" }
-  // Work in flight keeps a heartbeat alarm, so an eviction mid-turn is resumed.
+  // WHY: Work in flight keeps a heartbeat alarm, so an eviction mid-turn is resumed.
   #working = 0
   readonly #looks = new LookRequests()
   readonly #messages = new Turns()
@@ -101,7 +100,7 @@ export class ProjectDO extends DurableObject<Env> {
     if (this.#life.phase === "deleting" || this.#life.phase === "deleted") throw new Error(PROJECT_DELETED)
   }
 
-  // Opened on first use, so a deleted project's id never gets its template written again. A delete still reaches them.
+  // WHY: Opened on first use, so a deleted project's id never gets its template written again. A delete still reaches them.
   #stores(): Promise<Stores> {
     if (this.#life.phase === "deleted") throw new Error(PROJECT_DELETED)
 
@@ -172,7 +171,7 @@ export class ProjectDO extends DurableObject<Env> {
         context,
       )
 
-      // Abort the DO when the harness closes unexpectedly so Cloudflare spins up a fresh instance on the next request.
+      // WHY: Abort the DO when the harness closes unexpectedly so Cloudflare spins up a fresh instance on the next request.
       void harness.closed.then(() => {
         if (this.#life.phase === "live") this.ctx.abort("Harness closed")
       })
@@ -183,7 +182,7 @@ export class ProjectDO extends DurableObject<Env> {
       return { harness, root, models }
     })
 
-    // A failed open resets the object (blockConcurrencyWhile), so "live" never holds a rejected agent for long.
+    // WHY: A failed open resets the object (blockConcurrencyWhile), so "live" never holds a rejected agent for long.
     this.#life = { phase: "live", agent }
 
     return agent
@@ -210,7 +209,6 @@ export class ProjectDO extends DurableObject<Env> {
     }
   }
 
-  // Sets the alarm while the project lives (#open only sets a first fallback).
   async #arm(wake: Wake): Promise<void> {
     if (this.#life.phase !== "live") return
     const heartbeat = wake.active || this.#working > 0 ? Date.now() + HEARTBEAT_MS : undefined
@@ -242,7 +240,7 @@ export class ProjectDO extends DurableObject<Env> {
     }
 
     this.ctx.acceptWebSocket(server)
-    // Durable Objects cannot read their own name after hibernation, so store the URL project id on the socket.
+    // WHY: Durable Objects cannot read their own name after hibernation, so store the URL project id on the socket.
     server.serializeAttachment(route.id)
 
     try {
@@ -271,7 +269,6 @@ export class ProjectDO extends DurableObject<Env> {
     }
   }
 
-  /** Keeps the builder page's picture of the app for the home page, if it shows the current files and the app is listed. */
   async thumbnail(projectId: string, version: string, data: ArrayBuffer): Promise<boolean> {
     this.#alive()
     const { fs } = await this.#stores()
@@ -328,20 +325,20 @@ export class ProjectDO extends DurableObject<Env> {
     await this.#sendPublished()
   }
 
-  // Each step may already have run, when a cut-off delete is finished.
+  // WHY: Each step may already have run, when a cut-off delete is finished.
   async destroy(projectId: string): Promise<void> {
     if (this.#life.phase === "deleted") return
     const agent = this.#life.phase === "live" || this.#life.phase === "deleting" ? this.#life.agent : undefined
     this.#life = { phase: "deleting", projectId, agent }
     await this.ctx.storage.put(ENDED_KEY, { phase: "deleting", projectId } satisfies Ended)
-    // An alarm finishes the delete if this one is cut off.
+    // WHY: An alarm finishes the delete if this one is cut off.
     await this.ctx.storage.setAlarm(Date.now() + HEARTBEAT_MS)
 
     for (const socket of this.ctx.getWebSockets()) socket.close(SOCKET_DELETED.code, SOCKET_DELETED.reason)
     const opened = await agent?.catch(() => undefined)
 
     if (opened !== undefined) {
-      // Its storage is deleted below either way; a retry must not stop at a harness that can't close.
+      // WHY: Its storage is deleted below either way; a retry must not stop at a harness that can't close.
       await opened.root
         .abort(context)
         .then(() => opened.harness.close(context))
@@ -354,7 +351,7 @@ export class ProjectDO extends DurableObject<Env> {
       await destroyAppData(this.env, this.#id)
       await library(this.env).remove(projectId)
     } catch (error) {
-      // The delete is written down and its alarm retries these, so the project counts as deleted already.
+      // WHY: The delete is written down and its alarm retries these, so the project counts as deleted already.
       console.error(error)
 
       return
@@ -405,7 +402,7 @@ export class ProjectDO extends DurableObject<Env> {
           const title = (await this.#stores()).title
 
           const touch = async () => {
-            // A delete may have started while this prompt waited its turn.
+            // WHY: A delete may have started while this prompt waited its turn.
             this.#alive()
             await library(this.env).touch(project, title.value)
           }
@@ -456,14 +453,14 @@ export class ProjectDO extends DurableObject<Env> {
   }
 
   async #dropSocket(closing: WebSocket): Promise<void> {
-    // getWebSockets() can still include the closing socket while its close handler runs.
+    // WHY: getWebSockets() can still include the closing socket while its close handler runs.
     const open = this.ctx.getWebSockets().filter((socket) => socket !== closing)
     const watch = this.#watch
 
     if (open.length > 0 || watch.state === "off") return
     this.#watch = { state: "off" }
 
-    // A starting watch sees it was replaced and stops itself.
+    // WHY: A starting watch sees it was replaced and stops itself.
     if (watch.state === "live") await watch.watch.stop()
   }
 
@@ -475,14 +472,12 @@ export class ProjectDO extends DurableObject<Env> {
     )
   }
 
-  // Resolves once the chat's first rendering is kept. Only the current watch replaces it, so one being stopped
-  // can't bring back an old rendering.
+  // WHY: Only the current watch replaces the kept rendering, so one being stopped can't bring back an old one.
   #watchChat(): Promise<ConversationWatch> {
     if (this.#watch.state === "live") return Promise.resolve(this.#watch.watch)
 
     if (this.#watch.state === "starting") return this.#watch.ready
 
-    // Compared by identity below, to tell whether this start is still the current one.
     let ready!: Promise<ConversationWatch>
     ready = (async () => {
       const { root } = await this.#open()
@@ -564,7 +559,7 @@ function broadcast(sockets: WebSocket[], message: ServerMessage): number {
       socket.send(text)
       sent += 1
     } catch {
-      // Closing sockets clean up in webSocketClose.
+      // WHY: Closing sockets clean up in webSocketClose.
     }
   }
 

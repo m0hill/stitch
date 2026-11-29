@@ -29,7 +29,6 @@ export async function lookAtApp(id: string, { page, device }: LookRequest): Prom
   }
 }
 
-/** The app's first screen on a desktop, scaled down for the home page; undefined when it can't be drawn now. */
 export async function thumbnailOf(id: string): Promise<Blob | undefined> {
   if (document.visibilityState === "hidden") return undefined
   const { viewport, width, height } = THUMBNAIL
@@ -50,8 +49,6 @@ export async function thumbnailOf(id: string): Promise<Blob | undefined> {
 
 type Drawn<T> = T | { errors: string[]; problem: string }
 
-// Loads `page` in a hidden frame of `size`, waits for it to settle, and hands its document to `draw`. The page's
-// errors are collected into `errors`.
 async function drawApp<T>(
   id: string,
   page: string,
@@ -67,7 +64,7 @@ async function drawApp<T>(
     if (message !== undefined && errors.length < LOOK.errors) errors.push(message)
   }
 
-  // Kept inside the viewport at opacity 0 because browsers throttle rendering of off-screen iframes.
+  // WHY: Kept inside the viewport at opacity 0 because browsers throttle rendering of off-screen iframes.
   frame.setAttribute("aria-hidden", "true")
   frame.tabIndex = -1
   Object.assign(frame.style, {

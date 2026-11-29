@@ -9,7 +9,7 @@ const PROJECT_ID_BYTES = 10
 export const PROJECT_ID = new RegExp(`^[0-9a-f]{${PROJECT_ID_BYTES * 2}}$`)
 
 export function newProjectId(): string {
-  // crypto.randomUUID requires a secure context, and Stitch is also opened over plain HTTP (e.g. Tailscale).
+  // WHY: crypto.randomUUID requires a secure context, and Stitch is also opened over plain HTTP (e.g. Tailscale).
   return Array.from(crypto.getRandomValues(new Uint8Array(PROJECT_ID_BYTES)), (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
@@ -117,8 +117,7 @@ export function parseRoute(url: URL): Route | undefined {
   return { kind: "unknown", id }
 }
 
-// The home page shows each app as a picture the builder page took of its latest version (`thumbnail`, that version),
-// so listing apps never runs them.
+// WHY: Listing apps shows the picture the builder page took of each one's latest version, so it never runs them.
 export const THUMBNAIL = { width: 800, height: 600, viewport: { width: 1280, height: 960 }, type: "image/jpeg", bytes: 400_000 } as const
 
 const AppEntrySchema = obj({ id: str(), title: str(), updatedAt: num(), thumbnail: opt(str()) })
@@ -139,8 +138,6 @@ export type FinishSignIn = Static<typeof FinishSignInSchema>
 
 export const finishSignIns = compile(FinishSignInSchema)
 
-// Signed out → signing in (ChatGPT's page is open, the paste is awaited) → connected. A failed sign-in goes back to
-// signed out with its error; a bad paste stays signing in with its error.
 const ChatGptStateSchema = union([
   obj({ status: lit("connected") }),
   obj({ status: lit("signedOut"), error: opt(str()) }),
@@ -165,7 +162,7 @@ export const parseAppError = (event: MessageEvent): string | undefined => {
 
 export const IMAGE_TYPES = { png: "image/png", jpg: "image/jpeg", webp: "image/webp", gif: "image/gif" } as const
 
-// Sized to stay under Durable Object SQLite's 2 MB per-row limit (one file row, or up to 4 views in one chat entry).
+// WHY: Sized to stay under Durable Object SQLite's 2 MB per-row limit (one file row, or up to 4 views in one chat entry).
 export const IMAGE_LIMITS = {
   count: 4,
   file: { longestEdge: 2400, bytes: 1_500_000 },
@@ -277,7 +274,6 @@ const ChatItemSchema = union([
 
 export type ChatItem = Static<typeof ChatItemSchema>
 
-// What the builder is doing now: working, or idle after its last run (which may have been stopped or have failed).
 const RunSchema = union([
   obj({ state: lit("idle") }),
   obj({ state: lit("working"), activity: union([obj({ kind: lit("thinking") }), obj({ kind: lit("step"), step: StepSchema }), obj({ kind: lit("retrying") })]) }),

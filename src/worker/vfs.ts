@@ -88,7 +88,7 @@ export class SqliteFs implements ExecutionEnv {
     await this.#put(`${APP_PREFIX}${path}`, content instanceof Uint8Array ? content : encoder.encode(content))
   }
 
-  // A project is seeded once, before its first write; one whose files were all deleted stays empty.
+  // WHY: Seeded only at version 0, so a project whose files were all deleted stays empty.
   async seed(files: Record<string, string>): Promise<void> {
     if ((await this.version()) !== "0") return
 
